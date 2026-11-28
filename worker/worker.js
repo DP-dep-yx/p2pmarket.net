@@ -249,7 +249,101 @@ function mcpMatchCatalog(query, extra) {
     .map((r) => Object.assign({}, r.s, { profileUri: 'https://' + r.s.domain + '/.well-known/p2pmarket-prompt.json' }));
 }
 
-const MCP_BASE_RPCS = ['https://mainnet.base.org', 'https://base.publicnode.com', 'https://1rpc.io/base'];
+const MCP_REGISTRY_BY_NET = {
+  mainnet: '0xc53782ba14b06CD195A9125C6abf27CB25e5F5e5',
+  sepolia: '0x5BAe147f7Fa6dF905e642C6a2247AdBA8f054A63'
+};
+const MCP_TRADE_BY_NET = {
+  mainnet: '0xc2ae0f6AD5d71dD1Fa2470811b1F2A81226E08E0',
+  sepolia: '0x90879b5d29Cb641b30fB123229d9E6B0641517B3'
+};
+const MCP_LOG_RPCS = {
+  mainnet: ['https://base.publicnode.com'],
+  sepolia: ['https://base-sepolia.publicnode.com']
+};
+const MCP_EVENT_DEPLOY_BLOCK = { mainnet: 61806714, sepolia: 63075036 };
+const MCP_LOG_CHUNK = 50000;
+const MCP_TOPIC_DEAL_CREATED = '0x' + bytesToHex(keccak_256(te.encode('DealCreated(uint256,address,address,uint256,bool,uint256)')));
+const MCP_TOPIC_HANDSHAKE = '0x' + bytesToHex(keccak_256(te.encode('MutualHandshakeEstablished(address,address,uint256)')));
+
+function mcpHex(n) { return '0x' + BigInt(n).toString(16); }
+
+async function mcpJsonRpcRaw(rpcUrl, method, params) {
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: method, params: params }),
+    signal: AbortSignal.timeout(8000)
+  });
+  const body = await res.json();
+  return body;
+}
+
+/* Chunked on-chain event scan (deals + handshakes) with Cache API warm-up */
+async function mcpGetEvents(env, network) {
+  const net = network === 'sepolia' ? 'sepolia' : 'mainnet';
+  const deploy = MCP_EVENT_DEPLOY_BLOCK[net];
+  const cacheUrl = new Request('https://mcp.p2pmarket.net/__internal/events-cache-' + net);
+  let cached = null;
+  try {
+    const cr = await caches.default.match(cacheUrl);
+    if (cr) cached = await cr.json();
+  } catch (_) {}
+
+  let latest = 0;
+  try {
+    const bn = await mcpJsonRpcRaw(MCP_LOG_RPCS[net][0], 'eth_blockNumber', []);
+    latest = parseInt(bn.result, 16);
+  } catch (e) {
+    latest = cached ? cached.toBlock : deploy;
+  }
+
+  const logs = [];
+  const seen = new Set();
+  if (cached && Array.isArray(cached.logs)) {
+    cached.logs.forEach((lg) => {
+      const key = lg.transactionHash + ':' + lg.logIndex;
+      if (!seen.has(key)) { seen.add(key); logs.push(lg); }
+    });
+  }
+
+  let fromBlock = (cached && cached.toBlock ? cached.toBlock + 1 : deploy);
+  if (fromBlock > latest) fromBlock = latest;
+
+  const addrs = [MCP_REGISTRY_BY_NET[net], MCP_TRADE_BY_NET[net]];
+  const topics = [[MCP_TOPIC_DEAL_CREATED, MCP_TOPIC_HANDSHAKE]];
+  let s = fromBlock;
+  while (s <= latest) {
+    const e = Math.min(s + MCP_LOG_CHUNK - 1, latest);
+    try {
+      const r = await mcpJsonRpcRaw(MCP_LOG_RPCS[net][0], 'eth_getLogs', [{
+        address: addrs, fromBlock: mcpHex(s), toBlock: mcpHex(e), topics: topics
+      }]);
+      if (Array.isArray(r.result)) {
+        r.result.forEach((lg) => {
+          const key = lg.transactionHash + ':' + lg.logIndex;
+          if (!seen.has(key)) { seen.add(key); logs.push(lg); }
+        });
+      }
+    } catch (_) {}
+    s = e + 1;
+  }
+
+  if (logs.length > 3000) logs.length = 3000;
+  try {
+    const toStore = JSON.stringify({ toBlock: latest, logs: logs });
+    await caches.default.put(cacheUrl, new Response(toStore, {
+      headers: { 'content-type': 'application/json', 'cache-control': 'max-age=600' }
+    }));
+  } catch (_) {}
+
+  return { latest: latest, logs: logs };
+}
+
+const MCP_BASE_RPCS = {
+  mainnet: ['https://mainnet.base.org', 'https://base.publicnode.com'],
+  sepolia: ['https://sepolia.base.org', 'https://base-sepolia.publicnode.com']
+};
 
 function mcpTokens(query) {
   return String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && w.length > 1 && !MCP_STOP_WORDS.has(w));
@@ -344,10 +438,11 @@ function mcpSearchDemands(query, extra) {
   return out.sort((a, b) => b.score - a.score || b.trust - a.trust).slice(0, Number(extra.limit) || 5);
 }
 
-async function mcpEthCall(to, data) {
+async function mcpEthCall(to, data, network) {
+  const rpcs = MCP_BASE_RPCS[network === 'sepolia' ? 'sepolia' : 'mainnet'];
   const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] });
   let lastError = null;
-  for (const rpc of MCP_BASE_RPCS) {
+  for (const rpc of rpcs) {
     try {
       const res = await fetch(rpc, {
         method: 'POST',
@@ -455,6 +550,18 @@ const MCP_TOOLS = [
     }
   },
   {
+    name: 'get_partners',
+    description: 'Find all on-chain partners of a trade node — pass a domain or a wallet address. Returns the partner graph from real Base transactions: NDA/trust handshake partners and deal partners, with per-partner transaction totals in USDC (escrow vs invoice split). First scan can take up to ~30 s; afterwards results are cached.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: 'Company domain, e.g. p2pmarket.net' },
+        wallet: { type: 'string', description: 'Owner wallet on Base (0x…). Pass domain OR wallet.' },
+        network: { type: 'string', enum: ['mainnet', 'sepolia'], description: 'Base network (default: mainnet)' }
+      }
+    }
+  },
+  {
     name: 'get_public_profile',
     description: 'Fetch the live machine-readable business profile (JSON-LD) of any node in the network: what the company sells (makesOffer), buys (Demand) and its terms. Pass a domain, e.g. p2pmarket.net.',
     inputSchema: {
@@ -548,6 +655,95 @@ async function mcpCallTool(name, args, env) {
       network: 'p2pmarket.net (Base L2, chain 8453)',
       note: results.length ? 'Active demand listings: what buyers want to purchase, with volumes and budgets.' : 'No matching demand listings yet. Buyers declare them via build_profile (demands field).',
       results: results
+    });
+  }
+  if (name === 'get_partners') {
+    const network = args.network === 'sepolia' ? 'sepolia' : 'mainnet';
+    const registry = MCP_REGISTRY_BY_NET[network];
+    const domain = mcpNormalizeDomain(args.domain);
+    let wallet = String(args.wallet || '').trim().toLowerCase();
+    if (!wallet && !domain) {
+      return mcpTextResult({ error: 'Pass "domain" (mycompany.com) or "wallet" (0x…).' });
+    }
+    if (!wallet && domain) {
+      const ownerHex = await mcpEthCall(registry, '0x1a360792' + bytesToHex(keccak_256(te.encode(domain))), network);
+      const owner = (ownerHex || '').toLowerCase().length >= 66 ? '0x' + ownerHex.slice(-40) : '0x';
+      if (owner === '0x0000000000000000000000000000000000000000') {
+        return mcpTextResult({
+          tool: 'get_partners',
+          domain: domain,
+          network: network,
+          status: 'This domain is not registered on-chain yet. Register for $1 at https://p2pmarket.net (step 04 of the wizard).'
+        });
+      }
+      wallet = owner;
+    }
+    const w = wallet.toLowerCase();
+    const scan = await mcpGetEvents(env, network);
+    const partners = new Map();
+    let handshakeCount = 0;
+    let dealCount = 0;
+
+    scan.logs.forEach((lg) => {
+      if (lg.topics[0] === MCP_TOPIC_HANDSHAKE) {
+        const a = '0x' + lg.topics[1].slice(-40).toLowerCase();
+        const b = '0x' + lg.topics[2].slice(-40).toLowerCase();
+        if (a !== w && b !== w) return;
+        handshakeCount++;
+        const partner = a === w ? b : a;
+        const p = partners.get(partner) || { partner: partner, handshaken: false, deals: 0, total_usdc: 0, escrow_deals: 0, invoice_deals: 0, first_block: null, last_block: null };
+        p.handshaken = true;
+        const blk = parseInt(lg.blockNumber, 16);
+        p.first_block = p.first_block === null ? blk : Math.min(p.first_block, blk);
+        p.last_block = Math.max(p.last_block || 0, blk);
+        partners.set(partner, p);
+      }
+      if (lg.topics[0] === MCP_TOPIC_DEAL_CREATED) {
+        const buyer = '0x' + lg.topics[2].slice(-40).toLowerCase();
+        const seller = '0x' + lg.topics[3].slice(-40).toLowerCase();
+        if (buyer !== w && seller !== w) return;
+        dealCount++;
+        const partner = buyer === w ? seller : buyer;
+        const d = lg.data.replace(/^0x/, '');
+        const amountUsdc = parseInt(d.slice(0, 64), 16) / 1e6;
+        const isEscrow = parseInt(d.slice(64, 128), 16) === 1;
+        const p = partners.get(partner) || { partner: partner, handshaken: false, deals: 0, total_usdc: 0, escrow_deals: 0, invoice_deals: 0, first_block: null, last_block: null };
+        p.deals++;
+        p.total_usdc = Math.round((p.total_usdc + amountUsdc) * 100) / 100;
+        if (isEscrow) p.escrow_deals++; else p.invoice_deals++;
+        const blk = parseInt(lg.blockNumber, 16);
+        p.first_block = p.first_block === null ? blk : Math.min(p.first_block, blk);
+        p.last_block = Math.max(p.last_block || 0, blk);
+        partners.set(partner, p);
+      }
+    });
+
+    const list = Array.from(partners.values())
+      .map((p) => Object.assign(p, {
+        role: p.deals > 0 ? 'counterparty' : 'trust_partner_only',
+        last_tx: p.last_block !== null ? 'https://' + (network === 'sepolia' ? 'sepolia.basescan.org' : 'basescan.org') + '/address/' + p.partner : null
+      }))
+      .sort((a, b) => (b.total_usdc - a.total_usdc) || (b.deals - a.deals) || (b.handshaken - a.handshaken))
+      .slice(0, Number(args.limit) || 20);
+
+    const totals = {
+      partners: list.length,
+      deals: dealCount,
+      handshakes: handshakeCount,
+      total_usdc: Math.round(list.reduce((acc, p) => acc + p.total_usdc, 0) * 100) / 100
+    };
+    const status = list.length
+      ? 'Partner graph built from live on-chain events (' + network + ').'
+      : 'No on-chain partners recorded for this wallet yet — the registry is new. The graph grows automatically as handshakes (NDA/trust) and deals (USDC escrow / Net-30 invoices) happen on Base.';
+    return mcpTextResult({
+      tool: 'get_partners',
+      network: network,
+      wallet: wallet,
+      domain: domain || undefined,
+      scanned_to_block: scan.latest,
+      status: status,
+      totals: totals,
+      partners: list
     });
   }
   if (name === 'get_public_profile') {
