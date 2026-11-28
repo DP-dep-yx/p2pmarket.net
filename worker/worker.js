@@ -266,6 +266,41 @@ const MCP_LOG_CHUNK = 50000;
 const MCP_TOPIC_DEAL_CREATED = '0x' + bytesToHex(keccak_256(te.encode('DealCreated(uint256,address,address,uint256,bool,uint256)')));
 const MCP_TOPIC_HANDSHAKE = '0x' + bytesToHex(keccak_256(te.encode('MutualHandshakeEstablished(address,address,uint256)')));
 
+/* transaction builders for concluding contracts */
+function mcpSel(sig) { return '0x' + bytesToHex(keccak_256(te.encode(sig))).slice(0, 8); }
+const MCP_SEL_CREATE_DEAL = mcpSel('createDeal(address,address,uint256,uint256,bytes32,bool)');
+const MCP_SEL_HANDSHAKE = mcpSel('proposeOrAcceptHandshake(address)');
+const MCP_SEL_SET_PROFILE = mcpSel('setProfile(string,string,string)');
+const MCP_SEL_REG_FEE = mcpSel('registrationFeeWei()');
+const MCP_SEL_DEAL_FEE = mcpSel('dealFeeWei(uint256)');
+
+function mcpPadAddr(a) { return String(a).replace(/^0x/, '').toLowerCase().padStart(64, '0'); }
+function mcpPadUint(n) { return BigInt(n).toString(16).padStart(64, '0'); }
+function mcpPadBool(b) { return (b ? '1' : '0').padStart(64, '0'); }
+
+function mcpEncodeSetProfile(domain, info, uri) {
+  const enc = new TextEncoder();
+  function encStr(s) {
+    const bytes = enc.encode(s);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+    return mcpPadUint(bytes.length) + hex.padEnd(Math.ceil(bytes.length / 32) * 64, '0');
+  }
+  const s1 = encStr(domain), s2 = encStr(info), s3 = encStr(uri);
+  const off1 = 96;
+  const off2 = off1 + s1.length / 2;
+  const off3 = off2 + s2.length / 2;
+  return MCP_SEL_SET_PROFILE + mcpPadUint(off1) + mcpPadUint(off2) + mcpPadUint(off3) + s1 + s2 + s3;
+}
+
+function mcpCheckAddr(a, label) {
+  const s = String(a || '').trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(s)) throw new Error(label + ' must be a wallet address 0x… (40 hex chars)');
+  return s;
+}
+
+function mcpExplorer(network) { return network === 'sepolia' ? 'https://sepolia.basescan.org' : 'https://basescan.org'; }
+
 function mcpHex(n) { return '0x' + BigInt(n).toString(16); }
 
 async function mcpJsonRpcRaw(rpcUrl, method, params) {
@@ -562,6 +597,53 @@ const MCP_TOOLS = [
     }
   },
   {
+    name: 'prepare_deal',
+    description: 'Build a ready-to-sign Base transaction that CREATES a trade smart contract (Type 3: USDC escrow deal or Net-30/60 invoice registry) via P2PMarketTrade.createDeal. Returns {to, value (live 0.1% fee in ETH via Chainlink), data}. Present it to the user for signing in their wallet — this server never holds keys. For escrow deals the buyer funds it afterwards with fundEscrow(dealId).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        buyer_wallet: { type: 'string', description: 'Buyer wallet (the one that will sign and pay the fee)' },
+        seller: { type: 'string', description: 'Seller wallet 0x… (must differ from buyer)' },
+        amount_usdc: { type: 'number', description: 'Deal amount in USDC (e.g. 25000)' },
+        net_days: { type: 'number', description: 'Invoice maturity in days (14–60; escrow deals usually 14)' },
+        is_escrow: { type: 'boolean', description: 'true = USDC escrow deal; false = post-paid Net-30/60 invoice' },
+        terms_text: { type: 'string', description: 'Optional deal terms text — hashed into termsHash via keccak256' },
+        terms_hash: { type: 'string', description: 'Optional pre-computed keccak256 hash (0x + 64 hex) instead of terms_text' },
+        auditor: { type: 'string', description: 'Optional independent validator wallet 0x…' },
+        network: { type: 'string', enum: ['mainnet', 'sepolia'], description: 'Base network (default: mainnet)' }
+      },
+      required: ['buyer_wallet', 'seller', 'amount_usdc']
+    }
+  },
+  {
+    name: 'prepare_handshake',
+    description: 'Build a ready-to-sign transaction for a mutual trust / NDA handshake (Type 2) via P2PMarketRegistry.proposeOrAcceptHandshake. Both parties must call it — the handshake becomes mutual when the counterparty calls too. Check status afterwards with get_partners.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        wallet: { type: 'string', description: 'Calling wallet (must have an active registered profile)' },
+        counterparty: { type: 'string', description: 'Counterparty wallet 0x…' },
+        network: { type: 'string', enum: ['mainnet', 'sepolia'], description: 'Base network (default: mainnet)' }
+      },
+      required: ['wallet', 'counterparty']
+    }
+  },
+  {
+    name: 'prepare_set_profile',
+    description: 'Build a ready-to-sign transaction registering a domain as a trade node (Type 7 informational contract, $1 fee in ETH via Chainlink) via P2PMarketRegistry.setProfile. The wallet that signs becomes the domain owner. Prerequisite: DNS TXT record evm-contract=0xWallet (see dns_txt_record).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: 'Company domain without protocol, e.g. mycompany.com' },
+        business_info: { type: 'string', description: 'Short business description (indexed by AI search)' },
+        wallet: { type: 'string', description: 'Owner wallet that will sign and pay the $1 fee' },
+        ai_prompt_uri: { type: 'string', description: 'URI of the public JSON-LD profile (default: https://<domain>/.well-known/p2pmarket-prompt.json)' },
+        network: { type: 'string', enum: ['mainnet', 'sepolia'], description: 'Base network (default: mainnet)' }
+      },
+      required: ['domain', 'business_info', 'wallet']
+    }
+  },
+  {
     name: 'get_public_profile',
     description: 'Fetch the live machine-readable business profile (JSON-LD) of any node in the network: what the company sells (makesOffer), buys (Demand) and its terms. Pass a domain, e.g. p2pmarket.net.',
     inputSchema: {
@@ -744,6 +826,148 @@ async function mcpCallTool(name, args, env) {
       status: status,
       totals: totals,
       partners: list
+    });
+  }
+  if (name === 'prepare_deal') {
+    const network = args.network === 'sepolia' ? 'sepolia' : 'mainnet';
+    const trade = MCP_TRADE_BY_NET[network];
+    let buyer, seller, auditor;
+    try {
+      buyer = mcpCheckAddr(args.buyer_wallet, 'buyer_wallet');
+      seller = mcpCheckAddr(args.seller, 'seller');
+      auditor = args.auditor ? mcpCheckAddr(args.auditor, 'auditor') : '0x0000000000000000000000000000000000000000';
+    } catch (e) { return mcpTextResult({ error: e.message }); }
+    if (buyer.toLowerCase() === seller.toLowerCase()) return mcpTextResult({ error: 'Seller must differ from buyer_wallet.' });
+    const amountUsdc = Number(args.amount_usdc);
+    if (!Number.isFinite(amountUsdc) || amountUsdc <= 0 || amountUsdc > 1e9) {
+      return mcpTextResult({ error: 'amount_usdc must be a positive number of USDC (e.g. 25000).' });
+    }
+    const netDays = Math.max(0, Math.min(180, Math.round(Number(args.net_days) || 14)));
+    const isEscrow = Boolean(args.is_escrow);
+    let termsHash = '0x' + '0'.repeat(64);
+    if (args.terms_hash && /^0x[0-9a-fA-F]{64}$/.test(String(args.terms_hash).trim())) {
+      termsHash = String(args.terms_hash).trim().toLowerCase();
+    } else if (args.terms_text) {
+      termsHash = '0x' + bytesToHex(keccak_256(te.encode(String(args.terms_text))));
+    }
+    const amountRaw = BigInt(Math.round(amountUsdc * 1e6));
+    let feeWei = 0n;
+    let feeSource = 'estimate';
+    try {
+      const feeHex = await mcpEthCall(trade, MCP_SEL_DEAL_FEE + mcpPadUint(amountRaw), network);
+      if (feeHex && feeHex !== '0x') feeWei = BigInt(feeHex);
+    } catch (_) {}
+    if (feeWei <= 0n) {
+      // offline fallback: 0.1% of amount at ETH≈$1650 → tiny buffer; the wallet shows the exact value
+      feeWei = (amountRaw * 1e14) / 1650n;
+      feeSource = 'fallback estimate (oracle unavailable)';
+    }
+    const valueWei = (feeWei * 102n) / 100n;
+    const data = MCP_SEL_CREATE_DEAL + mcpPadAddr(seller) + mcpPadAddr(auditor) + mcpPadUint(amountRaw) + mcpPadUint(netDays) + termsHash.replace(/^0x/, '').padStart(64, '0') + mcpPadBool(isEscrow);
+    return mcpTextResult({
+      tool: 'prepare_deal',
+      network: network,
+      chain_id: network === 'sepolia' ? 84532 : 8453,
+      transaction: {
+        from: buyer,
+        to: trade,
+        value: '0x' + valueWei.toString(16),
+        data: data
+      },
+      deal: {
+        seller: seller,
+        auditor: auditor,
+        amount_usdc: amountUsdc,
+        net_days: netDays,
+        mode: isEscrow ? 'USDC escrow (locked until delivery confirmation)' : 'post-paid invoice (Net-' + netDays + ')',
+        terms_hash: termsHash
+      },
+      fee: {
+        percent: '0.1% of the deal amount, paid in Base ETH at the live Chainlink ETH/USD rate',
+        wei: valueWei.toString(),
+        note: '2% buffer added for ETH price drift; the contract refunds any overpay of the exact fee. Source: ' + feeSource
+      },
+      how_to_sign: 'Hand this transaction to the buyer to sign in their wallet (MetaMask / Coinbase / the site wizard). The deal fee is paid by the buyer at creation; the escrow amount itself is funded afterwards via fundEscrow(dealId).',
+      after_creation: isEscrow
+        ? 'Buyer calls fundEscrow(dealId) to lock the USDC; seller ships; buyer or auditor completes the deal.'
+        : 'Seller ships; buyer pays via SEPA/bank within Net-' + netDays + ' and the deal is settled on-chain (Trust Score grows).',
+      explorer: mcpExplorer(network) + '/address/' + trade
+    });
+  }
+  if (name === 'prepare_handshake') {
+    const network = args.network === 'sepolia' ? 'sepolia' : 'mainnet';
+    const registry = MCP_REGISTRY_BY_NET[network];
+    let wallet, counterparty;
+    try {
+      wallet = mcpCheckAddr(args.wallet, 'wallet');
+      counterparty = mcpCheckAddr(args.counterparty, 'counterparty');
+    } catch (e) { return mcpTextResult({ error: e.message }); }
+    if (wallet.toLowerCase() === counterparty.toLowerCase()) {
+      return mcpTextResult({ error: 'counterparty must differ from wallet.' });
+    }
+    const data = MCP_SEL_HANDSHAKE + mcpPadAddr(counterparty);
+    return mcpTextResult({
+      tool: 'prepare_handshake',
+      network: network,
+      chain_id: network === 'sepolia' ? 84532 : 8453,
+      transaction: {
+        from: wallet,
+        to: registry,
+        value: '0x0',
+        data: data
+      },
+      note: [
+        'Hand this transaction to the wallet owner to sign (no fee, only gas).',
+        'First call = proposal. The handshake becomes MUTUAL only after the counterparty calls proposeOrAcceptHandshake with this wallet — until then it is a one-sided proposal.',
+        'The calling wallet must have an active registered profile (setProfile) — otherwise the contract reverts with "No active profile".',
+        'Once mutual, it unlocks SIWE-gated private price lists and appears in get_partners for both sides.'
+      ],
+      explorer: mcpExplorer(network) + '/address/' + registry
+    });
+  }
+  if (name === 'prepare_set_profile') {
+    const network = args.network === 'sepolia' ? 'sepolia' : 'mainnet';
+    const registry = MCP_REGISTRY_BY_NET[network];
+    const domain = mcpNormalizeDomain(args.domain);
+    let wallet;
+    try { wallet = mcpCheckAddr(args.wallet, 'wallet'); } catch (e) { return mcpTextResult({ error: e.message }); }
+    if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
+      return mcpTextResult({ error: 'Pass a plain domain, e.g. mycompany.com (no protocol, no path).' });
+    }
+    const info = String(args.business_info || '').trim();
+    if (!info) return mcpTextResult({ error: 'business_info is required — it becomes the AI-searchable description.' });
+    const uri = String(args.ai_prompt_uri || '').trim() || ('https://' + domain + '/.well-known/p2pmarket-prompt.json');
+    let feeWei = 0n;
+    try {
+      const feeHex = await mcpEthCall(registry, MCP_SEL_REG_FEE, network);
+      if (feeHex && feeHex !== '0x') feeWei = BigInt(feeHex);
+    } catch (_) {}
+    if (feeWei <= 0n) feeWei = 620000000000000n;
+    const valueWei = feeWei; // EXACT fee: registration overpay is NOT refunded (goes to treasury)
+    const data = mcpEncodeSetProfile(domain, info, uri);
+    return mcpTextResult({
+      tool: 'prepare_set_profile',
+      network: network,
+      chain_id: network === 'sepolia' ? 84532 : 8453,
+      transaction: {
+        from: wallet,
+        to: registry,
+        value: '0x' + valueWei.toString(16),
+        data: data
+      },
+      profile: { domain: domain, business_info: info, ai_prompt_uri: uri },
+      fee: {
+        flat: '$1 in Base ETH, priced live via the Chainlink ETH/USD oracle',
+        wei: valueWei.toString(),
+        note: 'Send EXACTLY this value: for registration the whole msg.value is forwarded to the treasury and overpay is not refunded. (Deal fees work differently — there overpay is refunded.)'
+      },
+      prerequisites: [
+        'Publish the public profile JSON-LD at ' + uri + ' (build_profile generates the file).',
+        'Add the DNS TXT record evm-contract=' + wallet + ' (dns_txt_record gives provider steps).',
+        'Verify with verify_node before signing.'
+      ],
+      how_to_sign: 'Hand this transaction to the wallet owner to sign — e.g. in the site wizard at https://p2pmarket.net (step 04) or any Base wallet. The signing wallet becomes the immutable owner of the domain binding.',
+      explorer: mcpExplorer(network) + '/address/' + registry
     });
   }
   if (name === 'get_public_profile') {
