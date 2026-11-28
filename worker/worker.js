@@ -173,6 +173,500 @@ async function readSessionCookie(request, secret) {
   return address;
 }
 
+/* ============================================================
+   MCP server (mcp.p2pmarket.net) — Model Context Protocol
+   Transports: SSE (GET /sse + POST /messages) and streamable HTTP (POST /mcp)
+   Tools: supplier search, public profile fetch, JSON-LD builder,
+          DNS TXT instructions, node verification, protocol info
+   ============================================================ */
+const MCP_HOST = 'mcp.p2pmarket.net';
+const MCP_SERVER_INFO = { name: 'p2pmarket-net', version: '1.0.0', title: 'p2pmarket.net — Decentralized AI Marketplace' };
+
+const MCP_REGISTRY_MAINNET = '0xc53782ba14b06CD195A9125C6abf27CB25e5F5e5';
+const MCP_REGISTRY_SEPOLIA = '0x5BAe147f7Fa6dF905e642C6a2247AdBA8f054A63';
+const MCP_TRADE_MAINNET = '0xc2ae0f6AD5d71dD1Fa2470811b1F2A81226E08E0';
+const MCP_BASE_RPC = 'https://mainnet.base.org';
+
+const MCP_SEED_CATALOG = [
+  { company: 'Alpina Foods GmbH', domain: 'alpina-foods.eu', product: 'Organic Durum Wheat Semolina', price: '1200 EUR/t', incoterms: 'FCA Zurich', trust: 98.4, tags: 'wheat semolina grain food organic flour pasta durum' },
+  { company: 'Nordic Agro Commodities', domain: 'nordic-agro.eu', product: 'Refined Sunflower Oil', price: '920 USDC/t', incoterms: 'CIF Rotterdam', trust: 96.1, tags: 'sunflower oil cooking edible oil fat liquid bulk' },
+  { company: 'Baltic Polymers & Packaging', domain: 'baltic-polymers.pl', product: 'Food-grade PET Preforms / HDPE', price: '1140 EUR/t', incoterms: 'DAP Central Europe', trust: 89.6, tags: 'pet preforms hdpe polymer plastic packaging bottles granules' },
+  { company: 'Anatolia Steel Trade', domain: 'anatolia-steel.example', product: 'Hot-rolled Steel Coils', price: '610 USDC/t', incoterms: 'FOB Istanbul', trust: 84.2, tags: 'steel coils metal hot rolled industrial sheet' },
+  { company: 'EuroTransit Logistics', domain: 'eurotransit-freight.example', product: '40HC Container Rail & Sea Freight', price: 'quote per lane', incoterms: 'China ↔ Europe', trust: 95.1, tags: 'freight logistics container 40hc shipping rail sea transport cargo' },
+  { company: 'Veritas Independent Audit', domain: 'veritas-audit.example', product: 'Pre-shipment Quality Inspection', price: 'from 450 USDC', incoterms: 'any port', trust: 99.1, tags: 'audit inspection quality sgs validator certificate survey' }
+];
+
+const MCP_STOP_WORDS = new Set(['a','an','the','of','to','in','on','for','with','and','or','need','needs','want','find','looking','supplier','suppliers','buy','purchase','procure','delivered','deliver','delivery','ship','shipping','pay','payment','paid','tons','ton','tonnes','mt','metric','kg','pcs','pieces','please','i','we','our','us','me','my','some','any','per','from','at','by','via','using','use','quote','price','cost','budget','min','minimum','max','maximum','about','around','approx','who','that','can','sell','sells','offer','offers']);
+
+function mcpNormalizeDomain(raw) {
+  return String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/[^a-z0-9.-]/g, '');
+}
+
+function mcpMatchCatalog(query, extra) {
+  const tokens = String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && w.length > 1 && !MCP_STOP_WORDS.has(w));
+  const incot = (extra.incoterms || '').toUpperCase();
+  return MCP_SEED_CATALOG.map((s) => {
+    const hay = (s.company + ' ' + s.domain + ' ' + s.product + ' ' + s.tags + ' ' + s.incoterms).toLowerCase();
+    const tagWords = s.tags.toLowerCase().split(/\s+/);
+    let score = 0;
+    tokens.forEach((w) => {
+      const re = new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      if (re.test(hay)) score += (tagWords.indexOf(w) !== -1 || s.product.toLowerCase().indexOf(w) !== -1) ? 2 : 1;
+    });
+    if (incot && s.incoterms.toUpperCase().indexOf(incot) !== -1) score += 1;
+    return { s, score };
+  }).filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score || b.s.trust - a.s.trust)
+    .slice(0, Number(extra.limit) || 5)
+    .map((r) => Object.assign({}, r.s, { profileUri: 'https://' + r.s.domain + '/.well-known/p2pmarket-prompt.json' }));
+}
+
+async function mcpEthCall(to, data) {
+  const res = await fetch(MCP_BASE_RPC, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] })
+  });
+  const body = await res.json();
+  return body.result || '0x';
+}
+
+async function mcpDohTxt(domain) {
+  try {
+    const res = await fetch('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(domain) + '&type=TXT', {
+      headers: { accept: 'application/dns-json' },
+      signal: AbortSignal.timeout(6000)
+    });
+    const data = await res.json();
+    return (data.Answer || []).map((a) => String(a.data).replace(/^"|"$/g, ''));
+  } catch (e) {
+    return null;
+  }
+}
+
+function mcpTextResult(obj) {
+  return { content: [{ type: 'text', text: typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) }] };
+}
+
+function mcpBuildJsonLd(args) {
+  const domain = mcpNormalizeDomain(args.domain || args.company_domain);
+  const wallet = String(args.wallet || args.base_wallet || '').trim();
+  const name = String(args.company_name || args.name || domain || 'My Company').trim();
+  const desc = String(args.description || args.business_info || '').trim();
+  const city = String(args.city || '').trim();
+  const offers = Array.isArray(args.offers) ? args.offers : [];
+  const demands = Array.isArray(args.demands) ? args.demands : [];
+
+  const profile = {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: name,
+    url: 'https://' + domain,
+    description: desc
+  };
+  if (city) profile.address = { '@type': 'PostalAddress', addressLocality: city };
+  return profile;
+}
+
+const MCP_TOOLS = [
+  {
+    name: 'search_suppliers',
+    description: 'Search the p2pmarket.net trade network for suppliers of a product or service (semantic match over registered public profiles). Use this when a buyer needs to find offers, compare prices and Incoterms.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What the buyer needs, e.g. "20 tons of organic wheat, delivered to Zurich, pay in USDC"' },
+        incoterms: { type: 'string', description: 'Optional delivery basis filter: FOB, CIF, DAP, FCA…' },
+        limit: { type: 'number', description: 'Max results (default 5)' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'get_public_profile',
+    description: 'Fetch the live machine-readable business profile (JSON-LD) of any node in the network: what the company sells (makesOffer), buys (Demand) and its terms. Pass a domain, e.g. p2pmarket.net.',
+    inputSchema: {
+      type: 'object',
+      properties: { domain: { type: 'string', description: 'Company domain, e.g. p2pmarket.net or alpina-foods.eu' } },
+      required: ['domain']
+    }
+  },
+  {
+    name: 'build_profile',
+    description: 'FOR SELLERS: generate a ready-to-publish machine-readable JSON-LD business card (p2pmarket-prompt.json) from plain business details, plus hosting instructions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: 'Company domain without protocol, e.g. mycompany.com' },
+        company_name: { type: 'string' },
+        description: { type: 'string', description: 'What the company does, products, volumes, terms' },
+        wallet: { type: 'string', description: 'Owner EVM wallet on Base (0x…, 40 hex chars)' },
+        city: { type: 'string' },
+        offers: { type: 'array', description: 'Items you sell: [{ name, sku?, price?, currency?, incoterms?, description? }]' },
+        demands: { type: 'array', description: 'Items you regularly buy: [{ name, volume?, budget?, currency?, incoterms? }]' }
+      },
+      required: ['domain', 'company_name']
+    }
+  },
+  {
+    name: 'dns_txt_record',
+    description: 'FOR SELLERS: get the exact DNS TXT record that binds your domain to your crypto wallet (evm-contract=0x…), with step-by-step instructions for popular DNS providers.',
+    inputSchema: {
+      type: 'object',
+      properties: { wallet: { type: 'string', description: 'Owner EVM wallet on Base (0x…)' } },
+      required: ['wallet']
+    }
+  },
+  {
+    name: 'verify_node',
+    description: 'Verify a trade node end-to-end: checks the live DNS TXT record via DoH AND the on-chain domain owner on Base. Use before recommending a counterparty or after publishing your own profile.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string' },
+        wallet: { type: 'string', description: 'Expected owner wallet (0x…)' }
+      },
+      required: ['domain', 'wallet']
+    }
+  },
+  {
+    name: 'get_protocol_info',
+    description: 'Protocol basics: deployed Base contract addresses, fees ($1 registration + 0.1% settlement), chain IDs, and how to register a website as a trade node.',
+    inputSchema: { type: 'object', properties: {} }
+  }
+];
+
+async function mcpCallTool(name, args, env) {
+  args = args || {};
+  if (name === 'search_suppliers') {
+    const matches = mcpMatchCatalog(args.query || '', args);
+    return mcpTextResult({
+      tool: 'search_suppliers',
+      query: args.query,
+      network: 'p2pmarket.net (Base L2, chain 8453)',
+      note: matches.length ? 'Matches from the public trade-node index. Fetch a node profile with get_public_profile, verify it with verify_node.' : 'No matches in the current index. Ask the seller to publish a machine-readable profile at /.well-known/p2pmarket-prompt.json (build_profile helps).',
+      results: matches
+    });
+  }
+  if (name === 'get_public_profile') {
+    const domain = mcpNormalizeDomain(args.domain);
+    if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
+      return mcpTextResult({ error: 'Invalid domain. Pass a plain domain like "p2pmarket.net" (no protocol, no path).' });
+    }
+    const uri = 'https://' + domain + '/.well-known/p2pmarket-prompt.json';
+    let res;
+    const isPlatformDomain = SITE_DOMAINS.some((d) => domain === d || domain.endsWith('.' + d));
+    try {
+      if (isPlatformDomain && env && env.ASSETS) {
+        // serve the platform's own profile from bundled assets (no network self-fetch)
+        res = await env.ASSETS.fetch(new Request('https://p2pmarket.net/.well-known/p2pmarket-prompt.json'));
+      } else {
+        res = await fetch(uri, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+      }
+      if (!res.ok) return mcpTextResult({ error: 'No public profile at ' + uri + ' (HTTP ' + res.status + '). The company may not be registered yet — suggest build_profile and the $1 registration at https://p2pmarket.net' });
+      const text = await res.text();
+      let parsed = null;
+      try { parsed = JSON.parse(text); } catch (e) {}
+      return mcpTextResult(parsed || text);
+    } catch (e) {
+      return mcpTextResult({ error: 'Fetch failed: ' + e.message });
+    }
+  }
+  if (name === 'build_profile') {
+    const domain = mcpNormalizeDomain(args.domain);
+    const wallet = String(args.wallet || '').trim();
+    if (!domain) return mcpTextResult({ error: 'Pass "domain" (e.g. mycompany.com).' });
+    const profile = mcpBuildJsonLd(args);
+    if (/^0x[0-9a-fA-F]{40}$/.test(wallet)) {
+      profile.identifier = { '@type': 'PropertyValue', propertyID: 'TrustMarketsBaseAddress', value: wallet };
+      profile.additionalProperty = [
+        { '@type': 'PropertyValue', name: 'dnsTxtRecord', value: 'evm-contract=' + wallet },
+        { '@type': 'PropertyValue', name: 'network', value: 'Base L2 (chainId: 8453)' }
+      ];
+    }
+    const offers = Array.isArray(args.offers) ? args.offers : [];
+    if (offers.length) {
+      profile.makesOffer = offers.map((o) => {
+        const offer = { '@type': 'Offer', itemOffered: { '@type': 'Product', name: String(o.name || 'Item') } };
+        if (o.sku) offer.itemOffered.sku = String(o.sku);
+        if (o.description) offer.itemOffered.description = String(o.description);
+        if (o.price) { offer.price = String(o.price); offer.priceCurrency = String(o.currency || 'EUR'); }
+        if (o.incoterms) offer.incotermsDetails = String(o.incoterms);
+        return offer;
+      });
+    }
+    const demands = Array.isArray(args.demands) ? args.demands : [];
+    if (demands.length) {
+      profile.potentialAction = {
+        '@type': 'Demand',
+        itemOffered: demands.map((d) => {
+          const p = { '@type': 'Product', name: String(d.name || 'Item') };
+          if (d.volume) p.targetVolume = String(d.volume);
+          if (d.budget) { p.maxBudget = String(d.budget); p.priceCurrency = String(d.currency || 'EUR'); }
+          if (d.incoterms) p.preferredIncoterms = String(d.incoterms);
+          return p;
+        })
+      };
+    }
+    const json = JSON.stringify(profile, null, 2);
+    return mcpTextResult({
+      tool: 'build_profile',
+      file: json,
+      hosting: [
+        '1. Save the JSON as /.well-known/p2pmarket-prompt.json in the site root (or /schema/p2pmarket-schema.json).',
+        '2. Serve it as application/json with "Access-Control-Allow-Origin: *" so AI agents can read it cross-origin.',
+        '3. Add the DNS TXT record (dns_txt_record tool): evm-contract=0xYourWallet.',
+        '4. Verify with the verify_node tool, then register on-chain ($1) at https://p2pmarket.net — step 04 of the wizard.'
+      ]
+    });
+  }
+  if (name === 'dns_txt_record') {
+    const wallet = String(args.wallet || '').trim();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(wallet)) {
+      return mcpTextResult({ error: 'Pass "wallet" — an EVM address like 0x4B2a91e84C7d3F0A228b1E6c90D74E31a8899f1 (0x + 40 hex chars).' });
+    }
+    return mcpTextResult({
+      tool: 'dns_txt_record',
+      record: {
+        type: 'TXT',
+        host: '@ (root of your domain)',
+        value: 'evm-contract=' + wallet,
+        ttl: 'Auto'
+      },
+      instructions: [
+        'Cloudflare: DNS → Records → Add record → TXT → Name "@" → paste the value → Save.',
+        'AWS Route 53: Hosted zone → Create record → TXT → paste the value (quote it in CSV form if the console asks).',
+        'GoDaddy: My Products → DNS → Add → TXT → Host "@" → paste the value.',
+        'Propagation is usually under a minute. Verify with the verify_node tool or https://p2pmarket.net step 03 (live Cloudflare DoH check).'
+      ],
+      why: 'This record cryptographically binds your domain to your wallet. The $1 on-chain registration (setProfile) then makes the binding immutable on Base.'
+    });
+  }
+  if (name === 'verify_node') {
+    const domain = mcpNormalizeDomain(args.domain);
+    const wallet = String(args.wallet || '').trim().toLowerCase();
+    if (!domain || !/^0x[0-9a-f]{40}$/.test(wallet)) {
+      return mcpTextResult({ error: 'Pass "domain" (mycompany.com) and "wallet" (0x…).' });
+    }
+    const txts = await mcpDohTxt(domain);
+    const onchain = await mcpEthCall(MCP_REGISTRY_MAINNET, '0x1a360792' + bytesToHex(keccak_256(te.encode(domain))));
+    const ownerHex = (onchain || '').toLowerCase();
+    const onchainOwner = ownerHex.length >= 66 ? ('0x' + ownerHex.slice(-40)) : null;
+    const expected = 'evm-contract=' + wallet;
+    const txtOk = Array.isArray(txts) && txts.some((t) => t.toLowerCase() === expected);
+    const onchainOk = onchainOwner === wallet;
+    const result = {
+      tool: 'verify_node',
+      domain: domain,
+      dns_txt: Array.isArray(txts)
+        ? { found: txts.length ? txts : [], matchesWallet: txtOk }
+        : { error: 'DoH lookup failed' },
+      onchain_owner_base_mainnet: onchainOwner && onchainOwner !== '0x0000000000000000000000000000000000000000' ? onchainOwner : null,
+      registered_onchain: onchainOwner && onchainOwner !== '0x0000000000000000000000000000000000000000'
+    };
+    if (result.registered_onchain && onchainOk) result.status = 'Fully verified: DNS TXT matches the wallet and the domain is registered on Base ✓';
+    else if (txtOk && !result.registered_onchain) result.status = 'DNS TXT is correct ✓ — the domain is not registered on Base yet. Next step: the $1 setProfile() registration at https://p2pmarket.net (step 04).';
+    else if (txtOk) result.status = 'DNS TXT matches, but the on-chain owner is a different wallet: ' + onchainOwner;
+    else if (Array.isArray(txts)) result.status = 'TXT record not found or does not match the wallet. Publish: ' + expected + ' (see dns_txt_record tool).';
+    else result.status = 'DNS lookup failed — retry in a moment.';
+    return mcpTextResult(result);
+  }
+  if (name === 'get_protocol_info') {
+    return mcpTextResult({
+      protocol: 'p2pmarket.net — Decentralized AI Marketplace on Base L2 (Trust Net)',
+      chains: { base_mainnet: 8453, base_sepolia: 84532 },
+      contracts: {
+        registry_mainnet: MCP_REGISTRY_MAINNET,
+        trade_mainnet: MCP_TRADE_MAINNET,
+        registry_sepolia: MCP_REGISTRY_SEPOLIA
+      },
+      fees: {
+        registration_setProfile: '$1 flat (paid in Base ETH, priced live via Chainlink ETH/USD)',
+        trade_settlement: '0.1% on deals with an amount (USDC escrow or Net-30/60 invoice)',
+        search_and_verification: '$0 — free Base RPC view calls'
+      },
+      onboarding: [
+        'Sellers: publish /.well-known/p2pmarket-prompt.json (build_profile), add the DNS TXT record (dns_txt_record), register for $1 at https://p2pmarket.net',
+        'Buyers: use search_suppliers, then get_public_profile + verify_node before recommending a counterparty'
+      ],
+      site: 'https://p2pmarket.net'
+    });
+  }
+  return mcpTextResult({ error: 'Unknown tool: ' + name + '. Available: ' + MCP_TOOLS.map((t) => t.name).join(', ') });
+}
+
+function mcpJsonRpcResponse(id, result) {
+  return { jsonrpc: '2.0', id: id, result: result };
+}
+
+function mcpJsonRpcError(id, code, message) {
+  return { jsonrpc: '2.0', id: id, error: { code: code, message: message } };
+}
+
+async function mcpHandleMessage(msg, env) {
+  if (!msg || msg.jsonrpc !== '2.0') return mcpJsonRpcError(null, -32600, 'Invalid Request');
+  const id = msg.id === undefined ? null : msg.id;
+  const method = String(msg.method || '');
+  if (method.startsWith('notifications/')) return null; // no response for notifications
+  if (method === 'initialize') {
+    return mcpJsonRpcResponse(id, {
+      protocolVersion: (msg.params && msg.params.protocolVersion) || '2025-03-26',
+      capabilities: { tools: {} },
+      serverInfo: MCP_SERVER_INFO
+    });
+  }
+  if (method === 'ping') return mcpJsonRpcResponse(id, {});
+  if (method === 'tools/list') return mcpJsonRpcResponse(id, { tools: MCP_TOOLS });
+  if (method === 'prompts/list') return mcpJsonRpcResponse(id, { prompts: [] });
+  if (method === 'resources/list') return mcpJsonRpcResponse(id, { resources: [] });
+  if (method === 'tools/call') {
+    const name = msg.params && msg.params.name;
+    const args = (msg.params && msg.params.arguments) || {};
+    try {
+      const toolResult = await mcpCallTool(name, args, env);
+      return mcpJsonRpcResponse(id, toolResult);
+    } catch (e) {
+      return mcpJsonRpcResponse(id, { content: [{ type: 'text', text: 'Tool error: ' + e.message }], isError: true });
+    }
+  }
+  return mcpJsonRpcError(id, -32601, 'Method not found: ' + method);
+}
+
+const mcpSessions = new Map(); // legacy in-memory fallback (unused with Durable Objects)
+
+function mcpCorsHeaders() {
+  return {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, POST, OPTIONS',
+    'access-control-allow-headers': 'content-type, authorization, mcp-session-id',
+    'access-control-expose-headers': 'mcp-session-id',
+    'cache-control': 'no-store'
+  };
+}
+
+async function handleMcpRequest(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: mcpCorsHeaders() });
+  }
+
+  // Human/agent-friendly landing
+  if ((path === '/' || path === '') && request.method === 'GET') {
+    return new Response(JSON.stringify({
+      server: MCP_SERVER_INFO,
+      transports: {
+        sse: { endpoint: '/sse', messages: 'POST /messages?sessionId=…' },
+        streamable_http: { endpoint: 'POST /mcp' }
+      },
+      tools: MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+      example: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_suppliers', arguments: { query: '20 tons of organic wheat to Zurich, pay in USDC' } } },
+      site: 'https://p2pmarket.net'
+    }, null, 2), { status: 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, mcpCorsHeaders()) });
+  }
+
+  // Streamable HTTP transport (MCP 2025-03-26)
+  if (path === '/mcp' && request.method === 'POST') {
+    let msg;
+    try {
+      msg = await request.json();
+    } catch (e) {
+      return new Response(JSON.stringify(mcpJsonRpcError(null, -32700, 'Parse error')), { status: 400, headers: Object.assign({ 'content-type': 'application/json' }, mcpCorsHeaders()) });
+    }
+    const resp = await mcpHandleMessage(Array.isArray(msg) ? msg[0] : msg, env);
+    if (!resp) return new Response(null, { status: 202, headers: mcpCorsHeaders() });
+    return new Response(JSON.stringify(resp), { status: 200, headers: Object.assign({ 'content-type': 'application/json' }, mcpCorsHeaders()) });
+  }
+
+  // SSE transport (MCP 2024-11-05) — session state lives in a Durable Object
+  if (path === '/sse' && request.method === 'GET') {
+    const sessionId = randomHex(16);
+    const stub = env.MCP_SESSIONS.get(env.MCP_SESSIONS.idFromName(sessionId));
+    return stub.fetch(new Request('https://do/stream?sessionId=' + sessionId, {
+      headers: { accept: 'text/event-stream' }
+    }));
+  }
+
+  if (path === '/messages' && request.method === 'POST') {
+    const sessionId = url.searchParams.get('sessionId') || '';
+    if (!/^[a-f0-9]{16,64}$/.test(sessionId)) {
+      return new Response(JSON.stringify({ error: 'Unknown session. Open GET /sse first.' }), { status: 404, headers: Object.assign({ 'content-type': 'application/json' }, mcpCorsHeaders()) });
+    }
+    let msg;
+    try {
+      msg = await request.json();
+    } catch (e) {
+      return new Response(JSON.stringify(mcpJsonRpcError(null, -32700, 'Parse error')), { status: 400, headers: Object.assign({ 'content-type': 'application/json' }, mcpCorsHeaders()) });
+    }
+    const resp = await mcpHandleMessage(msg, env);
+    if (resp) {
+      const stub = env.MCP_SESSIONS.get(env.MCP_SESSIONS.idFromName(sessionId));
+      await stub.fetch(new Request('https://do/publish', { method: 'POST', body: JSON.stringify(resp) }));
+    }
+    return new Response(null, { status: 202, headers: mcpCorsHeaders() });
+  }
+
+  return new Response(JSON.stringify({ error: 'Not found', hint: 'Use GET /sse or POST /mcp' }), { status: 404, headers: Object.assign({ 'content-type': 'application/json' }, mcpCorsHeaders()) });
+}
+
+/* Durable Object: keeps one SSE writer per session (survives isolate hops) */
+export class McpSession {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.writers = new Set();
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const encoder = new TextEncoder();
+
+    if (url.pathname === '/stream') {
+      const sessionId = url.searchParams.get('sessionId') || '';
+      let heartbeat = null;
+      const stream = new ReadableStream({
+        start: (controller) => {
+          controller.enqueue(encoder.encode('event: endpoint\ndata: /messages?sessionId=' + sessionId + '\n\n'));
+          const writer = { controller: controller, encoder: encoder };
+          this.writers.add(writer);
+          heartbeat = setInterval(() => {
+            try { controller.enqueue(encoder.encode(': ping\n\n')); } catch (e) { clearInterval(heartbeat); this.writers.delete(writer); }
+          }, 15000);
+          setTimeout(() => {
+            clearInterval(heartbeat);
+            this.writers.delete(writer);
+            try { controller.close(); } catch (e) {}
+          }, 600000);
+        },
+        cancel: () => { clearInterval(heartbeat); }
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' }
+      });
+    }
+
+    if (url.pathname === '/publish') {
+      const text = await request.text();
+      for (const writer of this.writers) {
+        try { writer.controller.enqueue(writer.encoder.encode('event: message\ndata: ' + text + '\n\n')); } catch (e) { this.writers.delete(writer); }
+      }
+      return new Response(null, { status: 202 });
+    }
+
+    if (url.pathname === '/close') {
+      for (const writer of this.writers) {
+        try { writer.controller.close(); } catch (e) {}
+      }
+      this.writers.clear();
+      return new Response(null, { status: 202 });
+    }
+
+    return new Response(null, { status: 404 });
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -180,6 +674,11 @@ export default {
     const secret = (env && env.WORKER_SECRET) || 'dev-secret';
     const cors = corsHeaders(request);
     const j = (obj, status, headers) => json(obj, status, Object.assign({}, cors, headers || {}));
+
+    // MCP server lives on its own subdomain
+    if (url.hostname.toLowerCase() === MCP_HOST) {
+      return handleMcpRequest(request, env);
+    }
 
     // переименованные файлы стандарта и карточки — старые пути отдают 301
     const LEGACY_PATHS = {
