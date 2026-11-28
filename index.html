@@ -1838,7 +1838,7 @@ input[type="range"] {
       <span class="data-label">Integrations · MCP &amp; CLI toolkit · <span style="color: var(--tertiary);">remote server live ✓</span></span>
       <h2 id="mcp-heading">Dual architecture: connect AI agents in 60 seconds</h2>
       <p class="section-lede">
-        The remote MCP server <code style="font-family: var(--font-label);">https://mcp.p2pmarket.net/sse</code> is <strong>live and end-to-end tested</strong> — Claude.ai and ChatGPT users add it via <code style="font-family: var(--font-label);">Settings → Connectors</code>, developers run <code style="font-family: var(--font-label);">npx @p2pmarket/cli</code> locally. Six tools are already answering: supplier search, node profiles, domain verification, profile builder, DNS TXT instructions and protocol info.
+        The remote MCP server <code style="font-family: var(--font-label);">https://mcp.p2pmarket.net/sse</code> is <strong>live and end-to-end tested</strong> — Claude.ai and ChatGPT users add it via <code style="font-family: var(--font-label);">Settings → Connectors</code>, developers run <code style="font-family: var(--font-label);">npx @p2pmarket/cli</code> locally. Nine tools are already answering: supplier, product, buyer and demand search, node profiles, domain verification, profile builder, DNS TXT instructions and protocol info.
       </p>
     </div>
 
@@ -2980,6 +2980,9 @@ Auth (Private) : SIWE EIP-4361 Signature
 
 # Live MCP tools (verified on the running server):
 - search_suppliers(query, incoterms?, limit?)   # semantic supplier search
+- search_products(query, incoterms?, limit?)    # items & services offered for sale
+- search_buyers(query, limit?)                   # companies with procurement needs
+- search_demands(query, incoterms?, limit?)     # what buyers want: volumes & budgets
 - get_public_profile(domain)                    # live JSON-LD of any node
 - verify_node(domain, wallet)                   # live DNS DoH + on-chain owner check
 - build_profile(domain, company_name, offers, demands, wallet)

@@ -187,12 +187,41 @@ const MCP_REGISTRY_SEPOLIA = '0x5BAe147f7Fa6dF905e642C6a2247AdBA8f054A63';
 const MCP_TRADE_MAINNET = '0xc2ae0f6AD5d71dD1Fa2470811b1F2A81226E08E0';
 
 const MCP_SEED_CATALOG = [
-  { company: 'Alpina Foods GmbH', domain: 'alpina-foods.eu', product: 'Organic Durum Wheat Semolina', price: '1200 EUR/t', incoterms: 'FCA Zurich', trust: 98.4, tags: 'wheat semolina grain food organic flour pasta durum' },
-  { company: 'Nordic Agro Commodities', domain: 'nordic-agro.eu', product: 'Refined Sunflower Oil', price: '920 USDC/t', incoterms: 'CIF Rotterdam', trust: 96.1, tags: 'sunflower oil cooking edible oil fat liquid bulk' },
-  { company: 'Baltic Polymers & Packaging', domain: 'baltic-polymers.pl', product: 'Food-grade PET Preforms / HDPE', price: '1140 EUR/t', incoterms: 'DAP Central Europe', trust: 89.6, tags: 'pet preforms hdpe polymer plastic packaging bottles granules' },
-  { company: 'Anatolia Steel Trade', domain: 'anatolia-steel.example', product: 'Hot-rolled Steel Coils', price: '610 USDC/t', incoterms: 'FOB Istanbul', trust: 84.2, tags: 'steel coils metal hot rolled industrial sheet' },
-  { company: 'EuroTransit Logistics', domain: 'eurotransit-freight.example', product: '40HC Container Rail & Sea Freight', price: 'quote per lane', incoterms: 'China ↔ Europe', trust: 95.1, tags: 'freight logistics container 40hc shipping rail sea transport cargo' },
-  { company: 'Veritas Independent Audit', domain: 'veritas-audit.example', product: 'Pre-shipment Quality Inspection', price: 'from 450 USDC', incoterms: 'any port', trust: 99.1, tags: 'audit inspection quality sgs validator certificate survey' }
+  {
+    company: 'Alpina Foods GmbH', domain: 'alpina-foods.eu', product: 'Organic Durum Wheat Semolina', price: '1200 EUR/t', incoterms: 'FCA Zurich', trust: 98.4,
+    tags: 'wheat semolina grain food organic flour pasta durum',
+    demands: [{ name: 'Raw Cane Sugar (bulk)', volume: 'Min. 50 metric tons / quarterly', budget: '40000', currency: 'EUR', incoterms: 'CIF' }]
+  },
+  {
+    company: 'Nordic Agro Commodities', domain: 'nordic-agro.eu', product: 'Refined Sunflower Oil', price: '920 USDC/t', incoterms: 'CIF Rotterdam', trust: 96.1,
+    tags: 'sunflower oil cooking edible oil fat liquid bulk',
+    demands: [{ name: 'Food-grade PET bottles and 40HC flexitank containers', volume: '100 MT / month', budget: '65000', currency: 'USDC', incoterms: 'DAP' }]
+  },
+  {
+    company: 'Baltic Polymers & Packaging', domain: 'baltic-polymers.pl', product: 'Food-grade PET Preforms / HDPE', price: '1140 EUR/t', incoterms: 'DAP Central Europe', trust: 89.6,
+    tags: 'pet preforms hdpe polymer plastic packaging bottles granules',
+    demands: [{ name: 'Recycled PET flakes (rPET feedstock)', volume: '500 t / month', budget: '420000', currency: 'EUR', incoterms: 'FCA' }]
+  },
+  {
+    company: 'Anatolia Steel Trade', domain: 'anatolia-steel.example', product: 'Hot-rolled Steel Coils', price: '610 USDC/t', incoterms: 'FOB Istanbul', trust: 84.2,
+    tags: 'steel coils metal hot rolled industrial sheet',
+    demands: [{ name: 'Steel scrap HMS 1&2', volume: '2000 t / monthly', budget: '610000', currency: 'USDC', incoterms: 'FOB' }]
+  },
+  {
+    company: 'EuroTransit Logistics', domain: 'eurotransit-freight.example', product: '40HC Container Rail & Sea Freight', price: 'quote per lane', incoterms: 'China ↔ Europe', trust: 95.1,
+    tags: 'freight logistics container 40hc shipping rail sea transport cargo',
+    demands: [{ name: 'Cargo insurance underwriters (USDC-parametric, per-container)', volume: 'per shipment', budget: 'annual program', currency: 'USDC', incoterms: 'any corridor' }]
+  },
+  {
+    company: 'Veritas Independent Audit', domain: 'veritas-audit.example', product: 'Pre-shipment Quality Inspection', price: 'from 450 USDC', incoterms: 'any port', trust: 99.1,
+    tags: 'audit inspection quality sgs validator certificate survey',
+    demands: []
+  },
+  {
+    company: 'Acme Global Trade Ltd', domain: 'acme-global-trade.example', product: 'Precision Robotic Grippers', price: '480 USDC/pc', incoterms: 'DAP', trust: 91.0,
+    tags: 'robotics grippers automation components ce industrial',
+    demands: [{ name: 'Hardened Steel Fasteners (M8)', volume: '20000 pcs / monthly', budget: '15000', currency: 'EUR', incoterms: 'FOB' }]
+  }
 ];
 
 const MCP_STOP_WORDS = new Set(['a','an','the','of','to','in','on','for','with','and','or','need','needs','want','find','looking','supplier','suppliers','buy','purchase','procure','delivered','deliver','delivery','ship','shipping','pay','payment','paid','tons','ton','tonnes','mt','metric','kg','pcs','pieces','please','i','we','our','us','me','my','some','any','per','from','at','by','via','using','use','quote','price','cost','budget','min','minimum','max','maximum','about','around','approx','who','that','can','sell','sells','offer','offers']);
@@ -221,6 +250,99 @@ function mcpMatchCatalog(query, extra) {
 }
 
 const MCP_BASE_RPCS = ['https://mainnet.base.org', 'https://base.publicnode.com', 'https://1rpc.io/base'];
+
+function mcpTokens(query) {
+  return String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && w.length > 1 && !MCP_STOP_WORDS.has(w));
+}
+
+function mcpScoreHay(hay, tagWords, tokens) {
+  let score = 0;
+  tokens.forEach((w) => {
+    const re = new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (re.test(hay)) score += (tagWords.indexOf(w) !== -1) ? 2 : 1;
+  });
+  return score;
+}
+
+/* Item-centric: products & services offered for sale */
+function mcpSearchProducts(query, extra) {
+  const tokens = mcpTokens(query);
+  if (!tokens.length) return [];
+  const incot = (extra.incoterms || '').toUpperCase();
+  return MCP_SEED_CATALOG.map((s) => {
+    const hay = (s.product + ' ' + s.tags + ' ' + s.company).toLowerCase();
+    let score = mcpScoreHay(hay, s.tags.toLowerCase().split(/\s+/), tokens);
+    if (incot && s.incoterms.toUpperCase().indexOf(incot) !== -1) score += 1;
+    return { s, score };
+  }).filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score || b.s.trust - a.s.trust)
+    .slice(0, Number(extra.limit) || 5)
+    .map((r) => ({
+      item: r.s.product,
+      price: r.s.price,
+      incoterms: r.s.incoterms,
+      seller: r.s.company,
+      domain: r.s.domain,
+      trust: r.s.trust,
+      profileUri: 'https://' + r.s.domain + '/.well-known/p2pmarket-prompt.json'
+    }));
+}
+
+/* Company-centric: buyers with declared procurement needs */
+function mcpSearchBuyers(query, extra) {
+  const tokens = mcpTokens(query);
+  if (!tokens.length) return [];
+  return MCP_SEED_CATALOG.map((s) => {
+    if (!Array.isArray(s.demands) || !s.demands.length) return { s, score: 0, matches: [] };
+    let total = 0;
+    const matches = [];
+    s.demands.forEach((d) => {
+      const hay = (d.name + ' ' + (d.volume || '') + ' ' + (d.incoterms || '') + ' ' + s.company).toLowerCase();
+      const score = mcpScoreHay(hay, String(d.name).toLowerCase().split(/\s+/), tokens);
+      if (score > 0) { total += score; matches.push(d.name); }
+    });
+    return { s, score: total, matches };
+  }).filter((r) => r.score > 0)
+    .sort((a, b) => b.score - a.score || b.s.trust - a.s.trust)
+    .slice(0, Number(extra.limit) || 5)
+    .map((r) => ({
+      buyer: r.s.company,
+      domain: r.s.domain,
+      trust: r.s.trust,
+      profileUri: 'https://' + r.s.domain + '/.well-known/p2pmarket-prompt.json',
+      procures: r.s.demands.map((d) => d.name),
+      matched_needs: r.matches
+    }));
+}
+
+/* Item-centric: demand listings — what buyers actively want to purchase */
+function mcpSearchDemands(query, extra) {
+  const tokens = mcpTokens(query);
+  if (!tokens.length) return [];
+  const incot = (extra.incoterms || '').toUpperCase();
+  const out = [];
+  MCP_SEED_CATALOG.forEach((s) => {
+    (s.demands || []).forEach((d) => {
+      const hay = (d.name + ' ' + (d.volume || '') + ' ' + (d.incoterms || '') + ' ' + s.company).toLowerCase();
+      let score = mcpScoreHay(hay, String(d.name).toLowerCase().split(/\s+/), tokens);
+      if (incot && String(d.incoterms || '').toUpperCase().indexOf(incot) !== -1) score += 1;
+      if (score > 0) {
+        out.push({
+          item: d.name,
+          volume: d.volume,
+          budget: (d.budget ? d.budget + ' ' + d.currency : 'negotiable'),
+          incoterms: d.incoterms,
+          buyer: s.company,
+          domain: s.domain,
+          trust: s.trust,
+          profileUri: 'https://' + s.domain + '/.well-known/p2pmarket-prompt.json',
+          score: score
+        });
+      }
+    });
+  });
+  return out.sort((a, b) => b.score - a.score || b.trust - a.trust).slice(0, Number(extra.limit) || 5);
+}
 
 async function mcpEthCall(to, data) {
   const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] });
@@ -295,6 +417,44 @@ const MCP_TOOLS = [
     }
   },
   {
+    name: 'search_products',
+    description: 'Search products and services OFFERED in the network (item-centric: item, price, Incoterms, seller). Use when the question is about a product or service rather than a company.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Product or service, e.g. "sunflower oil", "40HC rail freight", "quality inspection"' },
+        incoterms: { type: 'string', description: 'Optional delivery basis filter: FOB, CIF, DAP, FCA…' },
+        limit: { type: 'number', description: 'Max results (default 5)' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'search_buyers',
+    description: 'Find BUYERS — companies that have declared procurement needs (Demand) in their public profiles. Use when a seller wants to find potential customers for their products or services.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What the buyers are procuring, e.g. "steel fasteners", "sugar bulk", "cargo insurance"' },
+        limit: { type: 'number', description: 'Max results (default 5)' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'search_demands',
+    description: 'Search DEMAND listings — items and services that buyers are actively looking to purchase, with volumes, budgets and Incoterms. Use for market research: what is being procured right now.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Item or service buyers need, e.g. "PET bottles monthly", "insurance per-container", "scrap metal"' },
+        incoterms: { type: 'string', description: 'Optional preferred basis filter: FOB, CIF, DAP…' },
+        limit: { type: 'number', description: 'Max results (default 5)' }
+      },
+      required: ['query']
+    }
+  },
+  {
     name: 'get_public_profile',
     description: 'Fetch the live machine-readable business profile (JSON-LD) of any node in the network: what the company sells (makesOffer), buys (Demand) and its terms. Pass a domain, e.g. p2pmarket.net.',
     inputSchema: {
@@ -358,6 +518,36 @@ async function mcpCallTool(name, args, env) {
       network: 'p2pmarket.net (Base L2, chain 8453)',
       note: matches.length ? 'Matches from the public trade-node index. Fetch a node profile with get_public_profile, verify it with verify_node.' : 'No matches in the current index. Ask the seller to publish a machine-readable profile at /.well-known/p2pmarket-prompt.json (build_profile helps).',
       results: matches
+    });
+  }
+  if (name === 'search_products') {
+    const results = mcpSearchProducts(args.query || '', args);
+    return mcpTextResult({
+      tool: 'search_products',
+      query: args.query,
+      network: 'p2pmarket.net (Base L2, chain 8453)',
+      note: results.length ? 'Products and services offered in the network. Contact the seller via their public profile (get_public_profile), verify with verify_node.' : 'No matching products yet. Sellers publish offers at /.well-known/p2pmarket-prompt.json — the build_profile tool generates the file.',
+      results: results
+    });
+  }
+  if (name === 'search_buyers') {
+    const results = mcpSearchBuyers(args.query || '', args);
+    return mcpTextResult({
+      tool: 'search_buyers',
+      query: args.query,
+      network: 'p2pmarket.net (Base L2, chain 8453)',
+      note: results.length ? 'Buyers with declared procurement needs. Read their full profile (get_public_profile) and reach out via the sales contact there.' : 'No buyers with such needs in the current index. Buyers declare needs in their public profile via build_profile.',
+      results: results
+    });
+  }
+  if (name === 'search_demands') {
+    const results = mcpSearchDemands(args.query || '', args);
+    return mcpTextResult({
+      tool: 'search_demands',
+      query: args.query,
+      network: 'p2pmarket.net (Base L2, chain 8453)',
+      note: results.length ? 'Active demand listings: what buyers want to purchase, with volumes and budgets.' : 'No matching demand listings yet. Buyers declare them via build_profile (demands field).',
+      results: results
     });
   }
   if (name === 'get_public_profile') {
