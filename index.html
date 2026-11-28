@@ -2244,8 +2244,15 @@ input[type="range"] {
           This is a one-way registration: only you, the domain owner, sign it. It links your domain to your wallet on the blockchain. If you ever change domains, your history and reputation stay with your wallet.
         </p>
         <p style="margin: 0; color: var(--primary); font-size: 0.8125rem;">
-          Live on Base Mainnet: <code style="font-family: var(--font-label);">P2PMarketRegistry (0xc537…F5e5)</code> &amp; <code style="font-family: var(--font-label);">P2PMarketTrade (0xc2ae…08E0)</code>. Clicking below reads the live $1 fee from the Chainlink ETH/USD oracle and sends the real <code style="font-family: var(--font-label);">setProfile()</code> transaction from your wallet.
+          Live contracts on Base Mainnet: <code style="font-family: var(--font-label);">P2PMarketRegistry (0xc537…F5e5)</code> &amp; <code style="font-family: var(--font-label);">P2PMarketTrade (0xc2ae…08E0)</code>; a Sepolia rehearsal is one click below. The button reads the live $1 fee from the ETH/USD oracle and sends the real <code style="font-family: var(--font-label);">setProfile()</code> transaction from your wallet.
         </p>
+        <div class="field-group">
+          <label for="ob-network" class="field-label">Network</label>
+          <select id="ob-network" class="select-field" onchange="obInput()">
+            <option value="0x2105">Base Mainnet (real $1)</option>
+            <option value="0x14a34">Base Sepolia (free test rehearsal)</option>
+          </select>
+        </div>
         <div class="btn-row">
           <button type="button" class="btn btn-primary" onclick="obSignProfile()">
             <i data-lucide="check-circle-2" aria-hidden="true"></i>
@@ -2254,6 +2261,7 @@ input[type="range"] {
           <button type="button" class="btn btn-secondary" onclick="obGoStep(1)">← Edit profile</button>
         </div>
         <span id="ob-sign-msg" class="inline-toast" aria-live="polite"></span>
+        <div id="ob-tx-result" class="kv-val" style="font-family: var(--font-label); word-break: break-all;"></div>
       </div>
     </div>
   </section>
@@ -3183,7 +3191,10 @@ function obDefaults() {
     dnsAdded: false,
     dnsVerified: false,
     signed: false,
-    mcpScenario: 'ai-search'
+    mcpScenario: 'ai-search',
+    network: '0x2105',
+    txHash: '',
+    txStatus: ''
   };
 }
 
@@ -3232,6 +3243,7 @@ function obInput() {
   const dnsChk = g('ob-chk-dns'); if (dnsChk) o.dnsAdded = dnsChk.checked;
   const fileChk = g('ob-chk-file'); if (fileChk) o.fileUploaded = fileChk.checked;
   const mcpEl = g('ob-mcp-scenario'); if (mcpEl) o.mcpScenario = mcpEl.value;
+  const netEl = g('ob-network'); if (netEl) o.network = netEl.value;
 
   if (o.domain !== prevDomain || o.wallet !== prevWallet) o.dnsVerified = false;
 
@@ -3453,7 +3465,37 @@ function obRender() {
   if (rjBadge) { rjBadge.className = o.fileUploaded ? 'status-chip' : 'cyan-chip'; rjBadge.textContent = o.fileUploaded ? 'Published' : 'Pending'; }
 
   const txBadge = g('ob-tx-badge');
-  if (txBadge) { txBadge.className = o.signed ? 'status-chip' : 'cyan-chip'; txBadge.textContent = o.signed ? 'In Base registry (simulated)' : 'Draft'; }
+  if (txBadge) {
+    if (!o.signed) {
+      txBadge.className = 'cyan-chip';
+      txBadge.textContent = 'Draft';
+    } else if (o.txStatus === 'confirmed') {
+      txBadge.className = 'status-chip';
+      txBadge.textContent = 'In Base registry ✓';
+    } else if (o.txStatus === 'failed') {
+      txBadge.className = 'cyan-chip';
+      txBadge.textContent = 'Failed on-chain';
+    } else {
+      txBadge.className = 'cyan-chip';
+      txBadge.textContent = 'Broadcasting…';
+    }
+  }
+
+  const netEl = g('ob-network');
+  if (netEl && !netEl.value) netEl.value = o.network || '0x2105';
+
+  const txRes = g('ob-tx-result');
+  if (txRes) {
+    if (o.txHash && /^[a-fA-F0-9]{64}$/.test(o.txHash)) {
+      const explorer = (o.network === '0x14a34') ? 'https://sepolia.basescan.org' : 'https://basescan.org';
+      const statusText = o.txStatus === 'confirmed' ? 'confirmed on-chain ✓'
+        : o.txStatus === 'failed' ? 'reverted ✗'
+        : 'waiting for the block…';
+      txRes.innerHTML = 'Tx <a href="' + explorer + '/tx/' + o.txHash + '" target="_blank" rel="noopener" style="color: var(--primary); text-decoration: underline;">' + o.txHash.slice(0, 10) + '…' + o.txHash.slice(-8) + ' ↗</a> · ' + statusText;
+    } else {
+      txRes.textContent = '';
+    }
+  }
 
   const pre = g('ob-json-preview');
   if (pre) pre.textContent = obBuildJson();
@@ -3576,6 +3618,15 @@ async function obSignProfile() {
     ? 'https://p2pmarket.net/.well-known/p2pmarket-prompt.json'
     : ('https://' + domain + '/.well-known/p2pmarket-prompt.json');
 
+  const netEl = document.getElementById('ob-network');
+  const chainHex = (netEl && netEl.value) || o.network || '0x2105';
+  o.network = chainHex;
+  const isSepolia = chainHex === '0x14a34';
+  const registry = isSepolia ? P2P_REGISTRY_SEPOLIA : P2P_REGISTRY_MAINNET;
+  const chainName = isSepolia ? 'Base Sepolia' : 'Base Mainnet';
+  const rpcUrl = isSepolia ? 'https://sepolia.base.org' : 'https://mainnet.base.org';
+  const explorer = isSepolia ? 'https://sepolia.basescan.org' : 'https://basescan.org';
+
   const provider = (tmActiveWallet && tmActiveWallet.provider) || window.ethereum;
   if (!provider) {
     if (msg) msg.textContent = 'No Web3 wallet detected — open MetaMask and try again.';
@@ -3583,7 +3634,7 @@ async function obSignProfile() {
   }
 
   try {
-    if (msg) msg.textContent = 'Connecting wallet & checking Base Mainnet network…';
+    if (msg) msg.textContent = 'Connecting wallet & checking ' + chainName + ' network…';
     const accounts = await provider.request({ method: 'eth_requestAccounts' });
     const sender = accounts && accounts[0];
     if (!sender) {
@@ -3591,30 +3642,30 @@ async function obSignProfile() {
       return;
     }
 
-    const chainHex = await provider.request({ method: 'eth_chainId' });
-    if (parseInt(chainHex, 16) !== 8453) {
+    const currentChain = await provider.request({ method: 'eth_chainId' });
+    if (String(currentChain).toLowerCase() !== chainHex.toLowerCase()) {
       try {
-        await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x2105' }] });
+        await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainHex }] });
       } catch (swErr) {
         await provider.request({
           method: 'wallet_addEthereumChain',
           params: [{
-            chainId: '0x2105',
-            chainName: 'Base Mainnet',
+            chainId: chainHex,
+            chainName: chainName,
             nativeCurrency: { name: 'ETH', symbol: 'ETH', decimals: 18 },
-            rpcUrls: ['https://mainnet.base.org'],
-            blockExplorerUrls: ['https://basescan.org']
+            rpcUrls: [rpcUrl],
+            blockExplorerUrls: [explorer]
           }]
         });
       }
     }
 
-    // Читаем актуальную комиссию $1 из Chainlink через registrationFeeWei() (0x5b9d2b61) + 2% запас
-    let feeWei = 610000000000000n;
+    // Live $1 fee from the ETH/USD oracle via registrationFeeWei() + 2% buffer
+    let feeWei = (610000000000000n * 102n) / 100n;
     try {
       const feeHex = await provider.request({
         method: 'eth_call',
-        params: [{ to: P2P_REGISTRY_MAINNET, data: '0x5b9d2b61' }, 'latest']
+        params: [{ to: registry, data: '0x5b9d2b61' }, 'latest']
       });
       if (feeHex && feeHex !== '0x') {
         feeWei = (BigInt(feeHex) * 102n) / 100n;
@@ -3624,23 +3675,49 @@ async function obSignProfile() {
     const calldata = encodeSetProfileCalldata(domain, info, uri);
     const valueHex = '0x' + feeWei.toString(16);
 
-    if (msg) msg.textContent = 'Confirm setProfile("' + domain + '") on Base Mainnet in MetaMask…';
+    if (msg) msg.textContent = 'Confirm setProfile("' + domain + '") on ' + chainName + ' in your wallet…';
     const txHash = await provider.request({
       method: 'eth_sendTransaction',
       params: [{
         from: sender,
-        to: P2P_REGISTRY_MAINNET,
+        to: registry,
         value: valueHex,
         data: calldata
       }]
     });
 
     o.signed = true;
+    o.txHash = String(txHash).replace(/^0x/, '');
+    o.txStatus = 'sent';
+    o.network = chainHex;
     o.dnsVerified = true;
     o.fileUploaded = true;
     obRender();
     persistState();
-    if (msg) msg.textContent = '✓ setProfile("' + domain + '") submitted on Base Mainnet! Tx: ' + txHash;
+    if (msg) msg.textContent = '✓ setProfile("' + domain + '") broadcast on ' + chainName + ' — waiting for the block…';
+
+    // Wait for the receipt (up to ~2.5 min) and reflect the real on-chain status
+    const deadline = Date.now() + 150000;
+    (async function () {
+      while (Date.now() < deadline) {
+        await new Promise(function (r) { setTimeout(r, 4000); });
+        let rec = null;
+        try {
+          rec = await provider.request({ method: 'eth_getTransactionReceipt', params: ['0x' + o.txHash] });
+        } catch (_) { continue; }
+        if (!rec) continue;
+        o.txStatus = (rec.status === '0x1') ? 'confirmed' : 'failed';
+        obRender();
+        persistState();
+        if (msg) {
+          msg.textContent = (o.txStatus === 'confirmed')
+            ? '✓ Registered on ' + chainName + '! ' + explorer + '/tx/0x' + o.txHash
+            : 'Transaction reverted on-chain — ' + explorer + '/tx/0x' + o.txHash;
+        }
+        return;
+      }
+      if (msg) msg.textContent = 'Tx still pending — ' + explorer + '/tx/0x' + o.txHash;
+    })();
   } catch (err) {
     if (msg) msg.textContent = 'Transaction error: ' + (err && err.message ? err.message : String(err));
   }
