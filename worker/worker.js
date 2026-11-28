@@ -551,7 +551,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'get_partners',
-    description: 'Find all on-chain partners of a trade node — pass a domain or a wallet address. Returns the partner graph from real Base transactions: NDA/trust handshake partners and deal partners, with per-partner transaction totals in USDC (escrow vs invoice split). First scan can take up to ~30 s; afterwards results are cached.',
+    description: 'Find all on-chain partners of a trade node — pass a domain or a wallet address. Returns the partner graph from real Base transactions: NDA/trust handshake partners and deal partners, with per-partner transaction totals in USDC (escrow vs invoice split). First scan can take up to ~60 s; afterwards results are cached for 10 minutes.',
     inputSchema: {
       type: 'object',
       properties: {
