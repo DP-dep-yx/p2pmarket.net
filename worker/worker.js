@@ -1096,6 +1096,10 @@ async function mcpCallTool(name, args, env) {
   if (name === 'get_protocol_info') {
     return mcpTextResult({
       protocol: 'p2pmarket.net — Decentralized AI Marketplace on Base L2 (Trust Net)',
+      mcp: {
+        sse: 'https://mcp.p2pmarket.net/sse',
+        streamable_http: 'https://mcp.p2pmarket.net/mcp'
+      },
       chains: { base_mainnet: 8453, base_sepolia: 84532 },
       contracts: {
         registry_mainnet: MCP_REGISTRY_MAINNET,
@@ -1108,8 +1112,10 @@ async function mcpCallTool(name, args, env) {
         search_and_verification: '$0 — free Base RPC view calls'
       },
       onboarding: [
-        'Sellers: publish /.well-known/p2pmarket-prompt.json (build_profile), add the DNS TXT record (dns_txt_record), register for $1 at https://p2pmarket.net',
-        'Buyers: use search_suppliers, then get_public_profile + verify_node before recommending a counterparty'
+        'Sellers: publish /.well-known/p2pmarket-prompt.json (build_profile), add the DNS TXT record (dns_txt_record), register for $1 — via the site wizard at https://p2pmarket.net or the prepare_set_profile transaction builder',
+        'Buyers: search_suppliers, then get_public_profile + verify_node before recommending a counterparty',
+        'Agents can conclude contracts without holding keys: prepare_deal (Type 3), prepare_handshake (Type 2) and prepare_set_profile (Type 7) return ready-to-sign transactions the user signs in their own wallet',
+        'Trust graph: after deals and handshakes land on Base, get_partners shows every counterparty with per-partner USDC totals'
       ],
       site: 'https://p2pmarket.net'
     });

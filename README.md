@@ -117,6 +117,29 @@ Instead of storing bulky product catalogs on-chain, `P2PMarketRegistry.sol` stor
   * `GET /api/profiles` — lists active indexed company profiles.
   * `GET /api/ai-search?q=…&alpha=0.35` — returns ranked supplier/buyer matches.
 
+### 6.3. Live MCP Server — `mcp.p2pmarket.net` (13 tools, end-to-end tested)
+
+The same Cloudflare Worker also runs a real **Model Context Protocol** server on its own custom domain:
+
+| Transport | Endpoint | Notes |
+| :--- | :--- | :--- |
+| SSE (MCP 2024-11-05) | `https://mcp.p2pmarket.net/sse` | `GET /sse` → `endpoint` event → `POST /messages?sessionId=…`; sessions live in a `McpSession` Durable Object (survive isolate hops); 15 s heartbeats, 10 min lifetime |
+| Streamable HTTP (MCP 2025-03-26) | `POST https://mcp.p2pmarket.net/mcp` | Single-shot JSON-RPC responses; preferred by OpenCode (`type: "remote"`), Cursor, VS Code clients |
+| Landing (humans & agents) | `https://mcp.p2pmarket.net/` | Server info + tools + example request |
+
+**Tools (13):**
+
+* **Buyers:** `search_suppliers` (semantic supplier search), `search_products` (items & services with prices/Incoterms), `search_demands` (what buyers want: volumes & budgets), `get_public_profile` (live JSON-LD of any node), `verify_node` (live Cloudflare DoH TXT check + on-chain `domainToOwner` on Base).
+* **Market intelligence:** `search_buyers` (companies with declared procurement needs), `get_partners` (on-chain partner graph per domain/wallet: deal counts, per-partner USDC totals, escrow vs invoice split, NDA handshakes; first scan up to ~60 s, cached 10 min via the Cache API).
+* **Sellers / onboarding:** `build_profile` (generates the ready-to-publish JSON-LD card + hosting steps), `dns_txt_record` (exact `evm-contract=0x…` record + provider instructions), `prepare_set_profile` (ready-to-sign Type 7 registration tx with the exact live $1 fee — overpay is **not** refunded for registration).
+* **Contract conclusion (keys stay in the user's wallet — the server never signs):** `prepare_deal` (Type 3: `createDeal` calldata + live 0.1% fee in ETH via Chainlink, escrow or Net-30/60; overpay refunded on-chain), `prepare_handshake` (Type 2: `proposeOrAcceptHandshake`, mutual after both parties call).
+* **Reference:** `get_protocol_info` (contract addresses, fees, chains, onboarding).
+
+**Connecting:**
+* **Claude.ai / ChatGPT:** Settings → Connectors → Add custom MCP → `https://mcp.p2pmarket.net/sse` (no authentication).
+* **OpenCode:** `opencode mcp add p2pmarket --global --url https://mcp.p2pmarket.net/mcp`.
+* **Cursor / any MCP client:** `mcpServers.p2pmarket.url = "https://mcp.p2pmarket.net/sse"`.
+
 ---
 
 ## 7. Deployed Contract Addresses
