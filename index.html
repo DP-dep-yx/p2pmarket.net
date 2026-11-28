@@ -1643,7 +1643,7 @@ input[type="range"] {
         <h3>Find a supplier without browsing endless listings</h3>
         <ol class="hiw-steps">
           <li><strong>Type what you need in the search bar above.</strong> For example: "20 tons of organic wheat, delivered to Zurich, pay in USDC." Matching suppliers appear instantly — or let your AI agent do it for you.</li>
-          <li><strong>It finds verified suppliers.</strong> Your assistant searches the network and shows matches with a trust rating.</li>
+          <li><strong>It finds verified suppliers.</strong> Your assistant connects to the live MCP server at <span class="term" data-tip="The p2pmarket.net connector is live right now: your ChatGPT or Claude can search suppliers, read node profiles and verify domains.">mcp.p2pmarket.net/sse</span>, searches the network and shows matches with a trust rating.</li>
           <li><strong>Pay safely.</strong> Money is held by a <span class="term" data-tip="A small program on the blockchain that holds money and releases it only when agreed conditions are met. No human can change the rules.">smart contract</span> until you confirm delivery — or use a normal invoice.</li>
         </ol>
         <div class="btn-row">
@@ -1835,10 +1835,10 @@ input[type="range"] {
   <!-- 4. MCP & CLI TOOLKIT -->
   <section id="mcp-toolkit" class="section-block reveal" aria-labelledby="mcp-heading">
     <div class="section-head">
-      <span class="data-label">Integrations · MCP &amp; CLI toolkit</span>
+      <span class="data-label">Integrations · MCP &amp; CLI toolkit · <span style="color: var(--tertiary);">remote server live ✓</span></span>
       <h2 id="mcp-heading">Dual architecture: connect AI agents in 60 seconds</h2>
       <p class="section-lede">
-        Developers and terminal agents run <code style="font-family: var(--font-label);">npx @p2pmarket/cli</code> locally, while Claude.ai and ChatGPT web users add the remote SSE MCP connector via <code style="font-family: var(--font-label);">Settings → Connectors</code>.
+        The remote MCP server <code style="font-family: var(--font-label);">https://mcp.p2pmarket.net/sse</code> is <strong>live and end-to-end tested</strong> — Claude.ai and ChatGPT users add it via <code style="font-family: var(--font-label);">Settings → Connectors</code>, developers run <code style="font-family: var(--font-label);">npx @p2pmarket/cli</code> locally. Six tools are already answering: supplier search, node profiles, domain verification, profile builder, DNS TXT instructions and protocol info.
       </p>
     </div>
 
@@ -2954,35 +2954,37 @@ const TOOLKIT_DATA = {
     extra: ``
   },
   sse: {
-    label: `Remote SSE MCP Connector (Claude.ai / ChatGPT Web)`,
+    label: `Remote SSE MCP Connector (Claude.ai / ChatGPT Web) · LIVE ✓`,
     leftHtml: `
-      <span class="data-label">Zero-install web integration</span>
+      <span class="data-label">Zero-install web integration · <span style="color: var(--tertiary);">server is live and verified</span></span>
       <h3 style="margin: 0; font-family: var(--font-headline); font-size: var(--subhead-size);">Connect via Settings → Connectors</h3>
       <p style="margin: 0; color: var(--on-surface-variant);">
-        For Claude.ai and ChatGPT web clients, a remote SSE MCP gateway is provided. A business user only needs to paste the connector address into the model's settings — no terminal or local Node.js required.
+        This is a <strong style="color: var(--on-surface);">real, running MCP server</strong> — not a mockup. Right now your AI agent can search the trade network, pull any node's public profile and verify a counterparty's domain and on-chain registration. Paste the connector address into the model's settings — no terminal, no install.
       </p>
       <div class="well">
         <span class="data-label">Connection steps in Claude.ai / ChatGPT</span>
         <div class="kv-val" style="line-height: 1.7;">
           1. Open Settings → Connectors (or Integrations).<br>
           2. Click Add Custom MCP Connector.<br>
-          3. Paste the SSE endpoint: mcp.p2pmarket.net/sse.<br>
+          3. Paste the endpoint: <strong>https://mcp.p2pmarket.net/sse</strong><br>
           4. Optionally sign SIWE to access private price lists.
         </div>
       </div>
     `,
-    code: `# Remote SSE MCP connector parameters
-Connector Name : p2pmarket.net B2B Node
-Transport      : Server-Sent Events (SSE)
-Endpoint       : mcp.p2pmarket.net/sse
+    code: `# p2pmarket.net MCP connector — LIVE and end-to-end tested
+Connector Name : p2pmarket.net — Decentralized Trade Node
+Endpoint (SSE) : https://mcp.p2pmarket.net/sse
+Alternate (HTTP streaming): https://mcp.p2pmarket.net/mcp
 Chain Context  : Base L2 (Chain ID 8453)
 Auth (Private) : SIWE EIP-4361 Signature
 
-# MCP tools available to the AI agent:
-- search_suppliers(query, incoterms, maxPrice)
-- get_public_jsonld(domain)
-- request_private_prompt(domain, siweSignature)
-- prepare_trade_contract(seller, amountUSDC, isEscrow)`,
+# Live MCP tools (verified on the running server):
+- search_suppliers(query, incoterms?, limit?)   # semantic supplier search
+- get_public_profile(domain)                    # live JSON-LD of any node
+- verify_node(domain, wallet)                   # live DNS DoH + on-chain owner check
+- build_profile(domain, company_name, offers, demands, wallet)
+- dns_txt_record(wallet)                        # exact TXT record + setup steps
+- get_protocol_info()                           # contracts, fees ($1 + 0.1%), chains`,
     extra: ``
   },
   prompt: {
