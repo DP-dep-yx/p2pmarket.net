@@ -185,7 +185,6 @@ const MCP_SERVER_INFO = { name: 'p2pmarket-net', version: '1.0.0', title: 'p2pma
 const MCP_REGISTRY_MAINNET = '0xc53782ba14b06CD195A9125C6abf27CB25e5F5e5';
 const MCP_REGISTRY_SEPOLIA = '0x5BAe147f7Fa6dF905e642C6a2247AdBA8f054A63';
 const MCP_TRADE_MAINNET = '0xc2ae0f6AD5d71dD1Fa2470811b1F2A81226E08E0';
-const MCP_BASE_RPC = 'https://mainnet.base.org';
 
 const MCP_SEED_CATALOG = [
   { company: 'Alpina Foods GmbH', domain: 'alpina-foods.eu', product: 'Organic Durum Wheat Semolina', price: '1200 EUR/t', incoterms: 'FCA Zurich', trust: 98.4, tags: 'wheat semolina grain food organic flour pasta durum' },
@@ -221,14 +220,27 @@ function mcpMatchCatalog(query, extra) {
     .map((r) => Object.assign({}, r.s, { profileUri: 'https://' + r.s.domain + '/.well-known/p2pmarket-prompt.json' }));
 }
 
+const MCP_BASE_RPCS = ['https://mainnet.base.org', 'https://base.publicnode.com', 'https://1rpc.io/base'];
+
 async function mcpEthCall(to, data) {
-  const res = await fetch(MCP_BASE_RPC, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] })
-  });
-  const body = await res.json();
-  return body.result || '0x';
+  const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to, data }, 'latest'] });
+  let lastError = null;
+  for (const rpc of MCP_BASE_RPCS) {
+    try {
+      const res = await fetch(rpc, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: payload,
+        signal: AbortSignal.timeout(5000)
+      });
+      const body = await res.json();
+      if (typeof body.result === 'string' && body.result.length > 2) return body.result;
+      lastError = (body.error && body.error.message) || 'empty result';
+    } catch (e) {
+      lastError = e.message || String(e);
+    }
+  }
+  return '0x';
 }
 
 async function mcpDohTxt(domain) {
