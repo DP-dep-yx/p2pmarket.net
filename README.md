@@ -181,7 +181,11 @@ The same Cloudflare Worker also runs a real **Model Context Protocol** server on
 ├── worker/
 │   ├── worker.js                  # Cloudflare Worker (static assets, redirects, SIWE auth)
 │   └── wrangler.jsonc             # Cloudflare Worker & custom domain configuration
-└── index.html                     # Interactive protocol UI, onboarding wizard & simulator
+├── assets/
+│   ├── styles.css                 # Shared styles (light default, dark theme toggle)
+│   └── app.js                     # Shared script: wallet, search, onboarding wizard, simulator
+├── index.html                     # Business financing page (borrower-facing, funding request form)
+└── protocol.html                  # Trade protocol detail: pricing, MCP & CLI, security, $1 registration
 ```
 
 ### Run the Indexer Locally

@@ -60,6 +60,26 @@ Practical read: **every palette pair we ship is text-safe.** Even `muted` on sur
 6. **Buttons carry dark labels** (`#0c1214`) on cyan/mint fills — never white-on-cyan.
 7. **No new accent colors** without a measured contrast entry added to the contract above.
 
+## Light theme (default since 2026-12-12; dark above is the opt-in variant)
+
+The site loads light by default; a header toggle switches to the dark palette above and stores the choice in `localStorage` (`p2p-theme`). Both pages carry `class="theme-light"` on `<html>`; removing it gives the dark palette. Tokens live in `assets/styles.css` under `:root.theme-light`.
+
+- Background `#f6f7f9` · Surface (panels, bands) `#ffffff` · Surface low `#eef1f5` · Surface high `#e4e9ef`
+- Text `#0f1b2d` · Muted `#46566a`
+- Primary (deep blue) `#1d4f91` · Verified / success `#17714a` · Caution `#8a5d00` · Error `#b3261e`
+- Outline `#b4bfcc` · Outline-variant `#dbe1e9` · Form-control border `#76859a`
+- On-primary label is **white** on the deep-blue fill (the dark-label rule applies to the cyan/mint fills of the dark theme).
+- Labels and kickers use Inter (600, uppercase, `0.07em`); JetBrains Mono stays for addresses and code only.
+- No decorative shadows in the light theme either; separation is tone plus 1px hairlines.
+
+Measured contrast (WCAG): text/bg 16.12 · text/surface 17.28 · muted/bg 7.0 · muted/surface 7.5 · primary/bg 7.59 · primary/surface 8.14 · green/bg 5.6 · green/surface 6.0 · amber/bg 5.37 · amber/surface 5.76 · error/bg 6.1 · white/primary 8.14 · control border/surface 3.76 (≥3:1 non-text). Every text pair is ≥4.5:1.
+
+## Page structure
+
+- `index.html` — borrower-facing financing page (hero, how it works, validation, transparency, foundation, request form).
+- `protocol.html` — trade protocol detail (identity, escrow/invoices, pricing, MCP & CLI, security, $1 registration). Served at `/protocol` in production (Workers Assets strips `.html`); keep `protocol.html` in links so the plain static preview works.
+- `assets/styles.css`, `assets/app.js` — shared styles and script for both pages.
+
 ## Assets already on-brand
 
 `og-banner.jpg` (social card, 1200×630) · `v2-01.jpg … v2-07.jpg` (X thread series, 1200×675) · `favicon.svg`.

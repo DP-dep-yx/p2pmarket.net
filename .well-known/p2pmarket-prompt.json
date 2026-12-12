@@ -2,10 +2,10 @@
   "@context": "https://schema.org",
   "@type": "Organization",
   "name": "p2pmarket.net",
-  "alternateName": "P2P Market — decentralized trade protocol",
+  "alternateName": "P2P Market — business financing concept and trade protocol",
   "url": "https://p2pmarket.net",
   "logo": "https://p2pmarket.net/favicon.svg",
-  "description": "Decentralized trade node on Base L2: every company website is an autonomous trading node. Domain-linked on-chain business profiles, USDC escrow settlement, and semantic search for humans and AI agents over MCP. No platform commissions, no listing rules, no ad-driven rankings.",
+  "description": "p2pmarket.net is developing a business financing concept using digital assets, with independent validation planned for prospective borrowers. Lending is not yet available; businesses can express interest in an initial pilot by contacting sales@p2pmarket.net. Existing tools support trade profiles and discovery on Base L2.",
   "contactPoint": [
     {
       "@type": "ContactPoint",
@@ -18,7 +18,7 @@
       "@type": "ContactPoint",
       "contactType": "sales",
       "email": "sales@p2pmarket.net",
-      "url": "https://p2pmarket.net/#register-sandbox",
+      "url": "https://p2pmarket.net/#borrower-contact",
       "availableLanguage": ["English"]
     }
   ],
@@ -28,6 +28,8 @@
     "value": "0x6d48b7EE4ebE81254805ad658D756C26986Ea164"
   },
   "knowsAbout": [
+    "Business Financing",
+    "Independent Business Validation",
     "Decentralized Marketplaces",
     "Base L2 Smart Contracts",
     "USDC Escrow Settlement",
@@ -42,7 +44,7 @@
       "itemOffered": {
         "@type": "Service",
         "name": "Domain-linked business profile registration on Base",
-        "url": "https://p2pmarket.net/#register-sandbox"
+        "url": "https://p2pmarket.net/protocol#register-sandbox"
       },
       "price": "1",
       "priceCurrency": "USD",
@@ -63,7 +65,7 @@
       "itemOffered": {
         "@type": "Service",
         "name": "AI semantic search and MCP toolkit",
-        "url": "https://p2pmarket.net/#mcp-toolkit"
+        "url": "https://p2pmarket.net/protocol#mcp-toolkit"
       },
       "price": "0",
       "priceCurrency": "USD",
@@ -73,7 +75,7 @@
   ],
   "potentialAction": {
     "@type": "Demand",
-    "description": "The platform node invites ecosystem service providers to register their own nodes and join the deal validation, insurance and logistics layers of the protocol.",
+    "description": "The project is seeking a business interested in an initial financing pilot. After a prospective borrower comes forward, it plans to seek an independent validator; lending and financing terms are not yet available.",
     "itemOffered": [
       {
         "@type": "Product",
@@ -108,6 +110,6 @@
     },
     "privateData": "Confidential price lists and exclusive commercial terms are NOT published in this file. They are served per-partner over HTTPS only after the on-chain mutual handshake (Contract Type 2) and a SIWE (EIP-4361) authenticated session.",
     "searchHint": "Use the MCP toolkit (mcp.p2pmarket.net/sse) or /api/ai-search to discover other registered nodes before contacting them.",
-    "rfqForm": "https://p2pmarket.net/#register-sandbox"
+    "rfqForm": "https://p2pmarket.net/protocol#register-sandbox"
   }
 }
