@@ -77,7 +77,8 @@ Measured contrast (WCAG): text/bg 16.12 · text/surface 17.28 · muted/bg 7.0 ·
 ## Page structure
 
 - `index.html` — borrower-facing financing page (hero, how it works, validation, transparency, foundation, request form).
-- `protocol.html` — trade protocol detail (identity, escrow/invoices, pricing, MCP & CLI, security, $1 registration). Served at `/protocol` in production (Workers Assets strips `.html`); keep `protocol.html` in links so the plain static preview works.
+- `marketplace.html` — the marketplace and trade protocol detail (benefits, pricing, $1 registration)
+- `how-it-works.html` — how the marketplace works: plain-English basics, glossary, node architecture, step-by-step role walkthrough, MCP & CLI toolkit, security. Served at `/marketplace` in production (Workers Assets strips `.html`); keep `marketplace.html` in links so the plain static preview works.
 - `assets/styles.css`, `assets/app.js` — shared styles and script for both pages.
 
 ## Assets already on-brand

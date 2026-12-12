@@ -1484,6 +1484,17 @@ function applyAllUI() {
   obRender();
 }
 
+/* Pin the search strip right under the sticky header and keep anchor jumps clear of both */
+function syncStickyOffsets() {
+  const root = document.documentElement;
+  const bar = document.querySelector('.topbar');
+  const strip = document.querySelector('.search-strip');
+  if (bar) root.style.setProperty('--topbar-h', bar.offsetHeight + 'px');
+  const pinned = strip && getComputedStyle(strip).position === 'sticky';
+  root.style.setProperty('--strip-h', pinned ? strip.offsetHeight + 'px' : '0px');
+}
+window.addEventListener('resize', syncStickyOffsets);
+
 function setupScrollReveals() {
   const els = document.querySelectorAll('.reveal');
   if (!('IntersectionObserver' in window)) {
@@ -1513,6 +1524,9 @@ function initApp() {
 
   applyAllUI();
   setupScrollReveals();
+  syncStickyOffsets();
+  if (/[?&]demo=search\b/.test(location.search)) hiwDemoSearch();
+  if (/[?&]example=alpina\b/.test(location.search)) obPreset('alpina');
 
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     window.lucide.createIcons();
@@ -1669,9 +1683,11 @@ function applySearchResult(res) {
   }
   closeSearchResults();
   const sec = document.getElementById(res.target);
-  if (!sec) return;
+  if (!sec) {
+    if (['roles', 'how-it-works', 'architecture', 'mcp-toolkit', 'security'].indexOf(res.target) !== -1) location.href = 'how-it-works.html#' + res.target;
+    return;
+  }
   sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  window.setTimeout(function() { window.scrollBy(0, -90); }, 420);
   sec.classList.remove('search-flash');
   void sec.offsetWidth;
   sec.classList.add('search-flash');

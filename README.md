@@ -185,7 +185,8 @@ The same Cloudflare Worker also runs a real **Model Context Protocol** server on
 │   ├── styles.css                 # Shared styles (light default, dark theme toggle)
 │   └── app.js                     # Shared script: wallet, search, onboarding wizard, simulator
 ├── index.html                     # Business financing page (borrower-facing, funding request form)
-└── protocol.html                  # Trade protocol detail: pricing, MCP & CLI, security, $1 registration
+├── marketplace.html               # Marketplace: benefits, pricing, $1 registration
+└── how-it-works.html              # Marketplace explained: basics, glossary, node architecture, role walkthrough, MCP & CLI, security
 ```
 
 ### Run the Indexer Locally
