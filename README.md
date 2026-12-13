@@ -184,7 +184,8 @@ The same Cloudflare Worker also runs a real **Model Context Protocol** server on
 ├── assets/
 │   ├── styles.css                 # Shared styles (light default, dark theme toggle)
 │   └── app.js                     # Shared script: wallet, search, onboarding wizard, simulator
-├── index.html                     # Business financing page (borrower-facing, funding request form)
+├── financing.html                 # Business financing page (borrower-facing, funding request form), served at /financing
+├── index.html                     # Redirect stub: / → /financing (the Worker also redirects server-side)
 ├── marketplace.html               # Marketplace: benefits, pricing, $1 registration
 └── how-it-works.html              # Marketplace explained: basics, glossary, node architecture, role walkthrough, MCP & CLI, security
 ```

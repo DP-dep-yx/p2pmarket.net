@@ -1327,6 +1327,11 @@ export default {
       return Response.redirect(target.toString(), status);
     }
 
+    // корень сайта ведёт на страницу финансирования
+    if ((path === '/' || path === '/index.html') && (request.method === 'GET' || request.method === 'HEAD')) {
+      return Response.redirect(new URL('/financing' + url.search, url.origin).toString(), 302);
+    }
+
     if (path.startsWith('/api/') && request.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
