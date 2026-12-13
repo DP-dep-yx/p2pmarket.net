@@ -1637,7 +1637,7 @@ input[type="range"] {
 .addr-list { list-style: none; margin: var(--space-sm) 0 0; padding: 0; display: grid; gap: var(--space-sm); font-size: 0.875rem; color: var(--on-surface-variant); }
 .addr-list code { font-family: var(--font-label); font-size: 0.75rem; color: var(--on-surface); word-break: break-all; }
 .addr-list a { color: var(--primary); }
-.not-do { background: var(--amber-tint); border-color: color-mix(in srgb, var(--data-3) 45%, var(--outline-variant)); }
+.not-do { background: var(--surface-container); border-color: color-mix(in srgb, var(--on-surface-variant) 35%, var(--outline-variant)); }
 .not-do ul { margin: var(--space-sm) 0 0; padding-left: 1.2rem; color: var(--on-surface-variant); font-size: 0.9375rem; }
 .not-do li + li { margin-top: var(--space-xs); }
 
